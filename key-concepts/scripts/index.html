@@ -1074,14 +1074,29 @@
 <li>Import a script exported from Tank.</li>
 </ul>
 <h3 id="importing-a-recorded-script">Importing a recorded script</h3>
+<p>You can start from a recording made two ways:</p>
+<ul>
+<li><strong>A HAR file from your browser.</strong> In Chrome, Edge or Firefox open the developer tools, go to the <strong>Network</strong> tab, and reproduce the session. Then save it: right-click the list and choose <strong>Save all as HAR with content</strong>. This needs no extra tool.</li>
+<li><strong>The Tank Proxy.</strong> Record a session with the <a href="../../supplemental-tools/#tank-proxy-recorder">Tank Proxy</a>. It saves the traffic as XML.</li>
+</ul>
+<p>Then:</p>
 <ol>
-<li>Record a session with the Tank Proxy. It saves the traffic as XML.</li>
 <li>On the Scripts page, click <strong>New script</strong> and choose <strong>From a recording</strong>.</li>
 <li>Enter a <strong>Name</strong>, and optionally choose a <strong>Product</strong>.</li>
-<li>Under <strong>Recording</strong>, choose the XML file the proxy saved (<code>.xml</code>, or gzipped <code>.gz</code>).</li>
+<li>Under <strong>Recording</strong>, choose the file: the proxy's XML (<code>.xml</code>), or a HAR (<code>.har</code>). Either can be gzipped (<code>.gz</code>). Tank tells which it is from the contents.</li>
 <li>Under <strong>Filters to apply</strong>, tick the <a href="../filters/">filter groups</a> and filters to clean up the recording with. Ticking a group ticks its filters; you can then untick any you don't want. The filters run in list order.</li>
 <li>Click <strong>Create</strong>. Tank creates the script and opens it.</li>
 </ol>
+<div class="admonition note">
+<p class="admonition-title">What a HAR import keeps</p>
+<ul>
+<li>Only <code>http</code> and <code>https</code> requests that got a response. WebSocket, <code>data:</code> and <code>chrome-extension:</code> entries, and requests the browser blocked or cancelled, are skipped.</li>
+<li>Response bodies only when they are text (HTML, JSON, XML, JavaScript and the like). Images and other binary bodies are dropped, which keeps the script small.</li>
+<li>Requests are ordered by when they started, as the browser recorded.</li>
+<li>HTTP/2 pseudo-headers such as <code>:authority</code> are not kept as headers; <code>Host</code> is set from them.</li>
+</ul>
+<p>Browsers record every request, including analytics and static files, so apply <a href="../filters/">filters</a> as you would to a proxy recording. Browsers may also leave out request cookies or response bodies, depending on a setting in the developer tools, so check the steps you expect to correlate on.</p>
+</div>
 <h3 id="starting-a-blank-script">Starting a blank script</h3>
 <p>Click <strong>New script</strong>, keep <strong>Blank script</strong>, enter a <strong>Name</strong> and optionally a <strong>Product</strong> and <strong>Comments</strong>, and click <strong>Create</strong>.</p>
 <h3 id="importing-tank-xml">Importing Tank XML</h3>
