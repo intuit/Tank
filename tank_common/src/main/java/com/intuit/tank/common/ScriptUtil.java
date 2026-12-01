@@ -76,7 +76,7 @@ public class ScriptUtil {
     }
 
     public static List<ScriptAssignment> getAssignments(ScriptStep step) {
-        if (step.getType().equals("request")) {
+        if (step.getType().equals("request") || step.getType().equals(ScriptConstants.WEBSOCKET)) {
             return step.getResponseData().stream().filter(rd -> StringUtils.isNotBlank(rd.getKey())).filter(rd -> Strings.CI.contains(rd.getType(), "assignment")).map(rd -> new ScriptAssignment(rd.getKey().trim(), Strings.CS.removeStart(
                     StringUtils.trim(rd.getValue()), "="), step.getStepIndex())).collect(Collectors.toList());
         }
@@ -311,8 +311,46 @@ public class ScriptUtil {
 
             label.append(name).append(":").append(timerAction);
 
+        } else if (step.getType().equalsIgnoreCase(ScriptConstants.WEBSOCKET)) {
+            label.append(getWebSocketLabel(step));
         }
         return StringUtils.abbreviate(label.toString(), 1024);
+    }
+
+    private static String getWebSocketLabel(ScriptStep step) {
+        String action = "";
+        String connection = ScriptConstants.WS_DEFAULT_CONNECTION;
+        boolean enabled = true;
+        if (step.getData() != null) {
+            for (RequestData rd : step.getData()) {
+                if (ScriptConstants.WS_ACTION.equals(rd.getKey())) {
+                    action = StringUtils.defaultString(rd.getValue());
+                } else if (ScriptConstants.WS_CONNECTION.equals(rd.getKey()) && StringUtils.isNotBlank(rd.getValue())) {
+                    connection = rd.getValue();
+                } else if (ScriptConstants.WS_ENABLED.equals(rd.getKey())) {
+                    enabled = !"false".equalsIgnoreCase(rd.getValue());
+                }
+            }
+        }
+        StringBuilder label = new StringBuilder("WebSocket ").append(action).append(" [").append(connection).append("]");
+        switch (action) {
+            case ScriptConstants.WS_ACTION_CONNECT:
+                label.append(" ").append(step.getProtocol()).append("://").append(step.getHostname())
+                        .append(StringUtils.defaultString(step.getSimplePath()));
+                break;
+            case ScriptConstants.WS_ACTION_SEND:
+                label.append(" ").append(StringUtils.defaultString(step.getPayload()));
+                break;
+            case ScriptConstants.WS_ACTION_EXPECT:
+                label.append(" ").append(StringUtils.defaultString(step.getResponse()));
+                break;
+            default:
+                break;
+        }
+        if (!enabled) {
+            label.append(" (disabled)");
+        }
+        return StringUtils.normalizeSpace(label.toString());
     }
 
     /**

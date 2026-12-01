@@ -39,6 +39,8 @@ public class RunnerFactory {
             runner = new LogicRunner(tsc);
         } else if (testStep instanceof CookieStep) {
             runner = new SetCookieRunner(tsc);
+        } else if (testStep instanceof WebSocketStep) {
+            runner = new WebSocketRunner(tsc);
         } else if (testStep instanceof MockStep) {
             runner = new MockRunner(tsc);
         } else {

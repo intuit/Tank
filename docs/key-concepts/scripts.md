@@ -46,7 +46,8 @@ Then:
 5. Click **Create**. Tank creates the script and opens it.
 
 !!! note "What a HAR import keeps"
-    - Only `http` and `https` requests that got a response. WebSocket, `data:` and `chrome-extension:` entries, and requests the browser blocked or cancelled, are skipped.
+    - Only `http` and `https` requests that got a response, and WebSocket connections the server accepted. `data:` and `chrome-extension:` entries, and requests the browser blocked or cancelled, are skipped.
+    - WebSocket messages only from Chrome and Edge, which save them in the HAR. They become [WebSocket steps](#websocket-steps). A HAR from another browser gives the connect and close steps without the messages.
     - Response bodies only when they are text (HTML, JSON, XML, JavaScript and the like). Images and other binary bodies are dropped, which keeps the script small.
     - Requests are ordered by when they started, as the browser recorded.
     - HTTP/2 pseudo-headers such as `:authority` are not kept as headers; `Host` is set from them.
@@ -163,6 +164,47 @@ When a validation fails, the user does one of:
 | **Goto specified group** | Jumps to the first step of the group you name. |
 | **Terminate user** | Stops this virtual user. |
 | **Restart user** | Starts this user's test plan again. |
+
+## WebSocket steps
+
+A WebSocket step does one thing on a WebSocket connection. A session is a series of them, and other steps, such as requests and think times, can run in between while the socket stays open.
+
+| Action | What it does | Reported as |
+|---|---|---|
+| **Connect** | Opens the socket to a `ws` or `wss` address, sending the step's headers and the user's cookies with the handshake. | The handshake time, with status `101`, or the status the server refused the upgrade with. |
+| **Send** | Sends a text message, or a binary one given as base64. | The time to write the message, with status `200`. |
+| **Expect** | Waits for a message from the server, then applies the step's validations and assignments to it. | The time waited, with status `200`, or `408` if no message arrived within the timeout. |
+| **Close** | Closes the socket. | The time for the close handshake, with status `200`. |
+
+A step that fails because its connection is missing or broken is reported with status `-1`. As with requests, a step's timing appears in the results only if it has a **Logging key**.
+
+Each step names its **Connection** (`ws1` by default). Steps with the same name act on the same socket, so a script can hold several sockets open at once. Connecting again under a name that is already open drops the earlier socket. Sockets still open when a user finishes or restarts are closed.
+
+For an **Expect** step:
+
+- **Message contains** waits for the next message that contains the text. Messages that don't match stay queued for later Expect steps, so a server that sends extra messages, or sends them in a different order, doesn't fail the step. Leave it empty to take the next message.
+- **Timeout** is how long to wait, in milliseconds (30000 when empty).
+- Validations and assignments use the **Body** location, with JSON paths or XPath as for a request. Set the **Response format** to match the messages.
+
+Host, path, headers, messages and timeouts can use variables, functions and expressions, as in a request.
+
+### Recorded WebSocket sessions
+
+A session recorded with the Tank Proxy, or saved in a Chrome or Edge HAR, is imported as:
+
+- a **Connect** step for the handshake;
+- a **Send** step for each message the browser sent, with a **Sleep time** step before it when the browser paused for a quarter of a second or more;
+- an **Expect** step for each message the server sent, **disabled**;
+- a **Close** step where the socket closed, or at the end of the recording.
+
+A disabled Expect step stays in the script, showing what the server sent, but is not run. So a fresh recording replays by sending the browser's messages at the recorded pace, without waiting for the server. Open the Expect steps that matter and tick **Enabled** to make the script wait for those messages, check them, or take values from them. Recorded messages often carry values that change every session, so narrow **Message contains** to a part that stays the same.
+
+!!! note "Limits"
+    - WebSocket steps need the **JDK HttpClient**: choose it as the job's HTTP client. With an Apache HttpClient a Connect step fails and says so in the agent log.
+    - Cookies the server sets in its response to the WebSocket handshake are not stored. Cookies set by earlier requests are sent with the handshake.
+    - Pings and pongs are not recorded or scripted; the agent answers the server's pings itself.
+    - While a user never runs an Expect step, the agent keeps only the most recent 256 unread messages per socket.
+    - WebSocket steps are edited in the React UI. The classic UI lists them but has no editor for them.
 
 ## Clear session
 
