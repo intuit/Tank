@@ -1,3 +1,15 @@
+# 5.1.2 (Tue Dec 01 2026)
+
+#### 🐛 Bug Fix
+
+- Import a browser HAR as a script recording [#590](https://github.com/intuit/Tank/pull/590) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.1.1 (Tue Dec 01 2026)
 
 #### 🐛 Bug Fix
