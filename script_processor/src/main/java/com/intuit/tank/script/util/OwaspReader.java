@@ -34,6 +34,7 @@ import org.json.JSONObject;
 import com.intuit.tank.conversation.Cookie;
 import com.intuit.tank.conversation.Header;
 import com.intuit.tank.conversation.Transaction;
+import com.intuit.tank.conversation.WebSocketMessage;
 import com.intuit.tank.project.RequestData;
 import com.intuit.tank.project.ScriptStep;
 import com.intuit.tank.script.RequestDataType;
@@ -70,17 +71,179 @@ public class OwaspReader implements RecordedScriptReader {
      */
     @Override
     public List<ScriptStep> read(Reader reader) throws WatsParseException {
-        return transactionsToRequest(new WebConversationJaxbParseXML()
-                .parse(reader));
+        return recordingToSteps(new WebConversationJaxbParseXML().parseAll(reader));
     }
 
     public List<ScriptStep> transactionsToRequest( Collection<Transaction> entries) {
+        return recordingToSteps(entries);
+    }
+
+    /** A gap this long or longer between two things the client did on a WebSocket is kept as a sleep step. */
+    static final long MIN_RECORDED_PAUSE_MS = 250;
+
+    /** Handshake headers the client generates afresh for every connection, so a script should not carry them. */
+    private static final Set<String> HANDSHAKE_ONLY_HEADERS = Set.of("upgrade", "connection", "sec-websocket-key",
+            "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-accept");
+
+    /** host or host:port in a URL */
+    private static final java.util.regex.Pattern AUTHORITY = java.util.regex.Pattern.compile("^[a-zA-Z]+://([^/?#]+)");
+
+    /** What is known about one recorded WebSocket connection while its messages are turned into steps. */
+    private static final class Connection {
+        final String name;
+        boolean closed;
+        /** when the client last did something on the connection, or 0 if not known yet */
+        long lastClientActivity;
+
+        Connection(String name) {
+            this.name = name;
+        }
+    }
+
+    /**
+     * Turns a recording into script steps, in recorded order.
+     * <p>
+     * An ordinary transaction becomes a request step. A WebSocket session becomes one step per action:
+     * <ul>
+     * <li>the handshake transaction becomes a connect step</li>
+     * <li>each message the client sent becomes a send step, preceded by a sleep step when the client paused</li>
+     * <li>each message the server sent becomes an expect step that is switched off, so the script replays without
+     * waiting for server messages until the user enables the ones that matter</li>
+     * <li>a close frame, or the end of the recording, becomes a close step</li>
+     * </ul>
+     *
+     * @param entries
+     *            {@link Transaction}s and {@link WebSocketMessage}s
+     */
+    public List<ScriptStep> recordingToSteps(Collection<?> entries) {
         List<ScriptStep> result = new ArrayList<ScriptStep>();
-        int index = 0;
-        for (Transaction transaction : entries) {
-            result.add(transactionToResult(transaction, ++index));
+        Map<String, Connection> connections = new LinkedHashMap<String, Connection>();
+        for (Object entry : entries) {
+            if (entry instanceof Transaction transaction) {
+                ScriptStep step = transactionToResult(transaction, result.size() + 1);
+                if (transaction.getConnectionId() != null) {
+                    Connection connection = new Connection(ScriptConstants.WS_PROTOCOL + (connections.size() + 1));
+                    connections.put(transaction.getConnectionId(), connection);
+                    toConnectStep(step, connection.name);
+                }
+                result.add(step);
+            } else if (entry instanceof WebSocketMessage message) {
+                Connection connection = connections.get(message.getConnectionId());
+                // no connection: its handshake was filtered out of the recording, so its messages go too
+                if (connection != null && !connection.closed) {
+                    addMessageSteps(result, connection, message);
+                }
+            }
+        }
+        for (Connection connection : connections.values()) {
+            if (!connection.closed) {
+                add(result, webSocketStep(ScriptConstants.WS_ACTION_CLOSE, connection.name));
+            }
         }
         return result;
+    }
+
+    private void addMessageSteps(List<ScriptStep> result, Connection connection, WebSocketMessage message) {
+        long timestamp = message.getTimestamp();
+        if (connection.lastClientActivity == 0) {
+            // the first message stands in for when the connection opened
+            connection.lastClientActivity = timestamp;
+        }
+        if (message.getType() == WebSocketMessage.Type.close) {
+            ScriptStep close = webSocketStep(ScriptConstants.WS_ACTION_CLOSE, connection.name);
+            if (message.getCloseCode() != null) {
+                addData(close, ScriptConstants.WS_CLOSE_CODE, String.valueOf(message.getCloseCode()));
+            }
+            add(result, close);
+            connection.closed = true;
+            return;
+        }
+        boolean binary = message.getType() == WebSocketMessage.Type.binary;
+        String body = binary
+                ? Base64.getEncoder().encodeToString(message.getBody() != null ? message.getBody() : new byte[0])
+                : message.getBodyAsString();
+        if (message.getDirection() == WebSocketMessage.Direction.client) {
+            long pause = timestamp - connection.lastClientActivity;
+            if (timestamp > 0 && connection.lastClientActivity > 0 && pause >= MIN_RECORDED_PAUSE_MS) {
+                ScriptStep sleep = new ScriptStep();
+                sleep.setType(ScriptConstants.SLEEP);
+                sleep.setComments("SLEEP " + pause);
+                sleep.getData().add(new RequestData(ScriptConstants.TIME, String.valueOf(pause),
+                        ScriptConstants.SLEEP));
+                add(result, sleep);
+            }
+            if (timestamp > 0) {
+                connection.lastClientActivity = timestamp;
+            }
+            ScriptStep send = webSocketStep(ScriptConstants.WS_ACTION_SEND, connection.name);
+            send.setPayload(body);
+            send.setReqFormat(binary ? ScriptConstants.PLAIN_TEXT_TYPE : textFormat(body, ScriptConstants.PLAIN_TEXT_TYPE));
+            if (binary) {
+                addData(send, ScriptConstants.WS_BINARY, "true");
+            }
+            add(result, send);
+        } else {
+            ScriptStep expect = webSocketStep(ScriptConstants.WS_ACTION_EXPECT, connection.name);
+            expect.setResponse(body);
+            expect.setRespFormat(binary ? null : textFormat(body, null));
+            addData(expect, ScriptConstants.WS_ENABLED, "false");
+            add(result, expect);
+        }
+    }
+
+    private static void add(List<ScriptStep> result, ScriptStep step) {
+        step.setStepIndex(result.size() + 1);
+        result.add(step);
+    }
+
+    private static ScriptStep webSocketStep(String action, String connectionName) {
+        ScriptStep step = new ScriptStep();
+        step.setType(ScriptConstants.WEBSOCKET);
+        step.setMethod(null);
+        addData(step, ScriptConstants.WS_ACTION, action);
+        addData(step, ScriptConstants.WS_CONNECTION, connectionName);
+        return step;
+    }
+
+    private static void addData(ScriptStep step, String key, String value) {
+        step.getData().add(new RequestData(key, value, ScriptConstants.WEBSOCKET));
+    }
+
+    /** json or xml when the text is clearly one of them, otherwise the given fallback */
+    private static String textFormat(String text, String fallback) {
+        String start = text.stripLeading();
+        if (start.startsWith("{") || start.startsWith("[")) {
+            return ScriptConstants.JSON_TYPE;
+        }
+        if (start.startsWith("<")) {
+            return ScriptConstants.XML_TYPE;
+        }
+        return fallback;
+    }
+
+    /** Reshapes the request step made from an upgrade handshake into a WebSocket connect step. */
+    private static void toConnectStep(ScriptStep step, String connectionName) {
+        boolean secure = "https".equalsIgnoreCase(step.getProtocol());
+        String scheme = secure ? ScriptConstants.WSS_PROTOCOL : ScriptConstants.WS_PROTOCOL;
+        step.setType(ScriptConstants.WEBSOCKET);
+        step.setProtocol(scheme);
+        if (step.getUrl() != null) {
+            // request steps drop the port from the host name; a WebSocket often has a port of its own, so keep it
+            java.util.regex.Matcher authority = AUTHORITY.matcher(step.getUrl());
+            if (authority.find()) {
+                step.setHostname(authority.group(1));
+            }
+            step.setUrl(step.getUrl().replaceFirst("^https?", scheme));
+        }
+        step.setResponse(null);
+        step.setRespFormat(null);
+        step.setMimetype(null);
+        step.setPayload(null);
+        step.getPostDatas().clear();
+        step.getRequestheaders().removeIf(header -> header.getKey() != null
+                && HANDSHAKE_ONLY_HEADERS.contains(header.getKey().toLowerCase()));
+        addData(step, ScriptConstants.WS_ACTION, ScriptConstants.WS_ACTION_CONNECT);
+        addData(step, ScriptConstants.WS_CONNECTION, connectionName);
     }
 
     /**

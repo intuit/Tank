@@ -26,3 +26,4 @@ ValidationData
 VariableStep
 TimerStep
 ClearCookiesStep
+WebSocketStep

@@ -13,6 +13,7 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.events.XMLEvent;
 
 import com.intuit.tank.conversation.Transaction;
+import com.intuit.tank.conversation.WebSocketMessage;
 import com.intuit.tank.vm.exception.ParseExceptionConverter;
 import com.intuit.tank.vm.exception.WatsParseException;
 
@@ -29,16 +30,29 @@ public class WebConversationJaxbParseXML {
     }
 
     /**
-     * {@inheritDoc}
+     * @return the transactions in the recording, without any WebSocket messages
      */
     public List<Transaction> parse(String xml) throws WatsParseException {
         return parse(new StringReader(xml));
     }
 
     /**
-     * {@inheritDoc}
+     * @return the transactions in the recording, without any WebSocket messages
      */
     public List<Transaction> parse(Reader reader) throws WatsParseException {
+        List<Transaction> result = new ArrayList<Transaction>();
+        for (Object entry : parseAll(reader)) {
+            if (entry instanceof Transaction) {
+                result.add((Transaction) entry);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @return everything in the recording in recorded order: {@link Transaction}s and {@link WebSocketMessage}s
+     */
+    public List<Object> parseAll(Reader reader) throws WatsParseException {
         try {
             //Source: https://www.owasp.org/index.php/XML_External_Entity_(XXE)_Prevention_Cheat_Sheet#Unmarshaller
             XMLInputFactory xmlInputFactory = XMLInputFactory.newInstance();
@@ -51,9 +65,9 @@ public class WebConversationJaxbParseXML {
         }
     }
 
-    private List<Transaction> parse(XMLInputFactory xmlif, XMLEventReader xmler) throws WatsParseException {
+    private List<Object> parse(XMLInputFactory xmlif, XMLEventReader xmler) throws WatsParseException {
 
-        List<Transaction> result = new ArrayList<Transaction>();
+        List<Object> result = new ArrayList<Object>();
         try {
             XMLEventReader xmlfer = xmlif.createFilteredReader(xmler, XMLEvent::isStartElement);
             // Jump to the first element in the document, the enclosing log
@@ -63,8 +77,8 @@ public class WebConversationJaxbParseXML {
             Unmarshaller um = ctx.createUnmarshaller();
             while (xmlfer.peek() != null) {
                 Object o = um.unmarshal(xmler);
-                if (o instanceof Transaction) {
-                    result.add((Transaction) o);
+                if (o instanceof Transaction || o instanceof WebSocketMessage) {
+                    result.add(o);
                 }
             }
         } catch (JAXBException e) {

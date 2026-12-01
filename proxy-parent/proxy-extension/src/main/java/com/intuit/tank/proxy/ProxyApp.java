@@ -84,6 +84,7 @@ import org.owasp.proxy.ssl.SSLContextSelector;
 
 import com.intuit.tank.conversation.Session;
 import com.intuit.tank.conversation.Transaction;
+import com.intuit.tank.conversation.WebSocketMessage;
 import com.intuit.tank.entity.Application;
 import com.intuit.tank.handler.BufferingHttpRequestHandler;
 import com.intuit.tank.proxy.config.ProxyConfiguration;
@@ -169,6 +170,11 @@ public class ProxyApp extends JFrame implements TransactionRecordedListener {
      */
     public void transactionProcessed(Transaction t, boolean filtered) {
         model.addTransaction(t, filtered);
+    }
+
+    @Override
+    public void webSocketMessageRecorded(WebSocketMessage message) {
+        model.addWebSocketMessage(message);
     }
 
     /**
@@ -284,9 +290,9 @@ public class ProxyApp extends JFrame implements TransactionRecordedListener {
         if (fileChooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
             fileChooser.getSelectedFile();
             try {
-                List<Transaction> transactions = new WebConversationJaxbParseXML().parse(new FileReader(fileChooser
+                List<Object> entries = new WebConversationJaxbParseXML().parseAll(new FileReader(fileChooser
                         .getSelectedFile()));
-                model.setTransactions(transactions);
+                model.setEntries(entries);
                 saveAction.setEnabled(false);
                 filterAction.setEnabled(true);
                 currentFile = fileChooser.getSelectedFile();
@@ -309,7 +315,7 @@ public class ProxyApp extends JFrame implements TransactionRecordedListener {
                 ctx = JAXBContext.newInstance(Session.class.getPackage().getName());
                 Marshaller marshaller = ctx.createMarshaller();
                 marshaller.setProperty(Marshaller.JAXB_FORMATTED_OUTPUT, Boolean.TRUE);
-                Session session = new Session(model.getTransactions(), configDialog.getConfiguration()
+                Session session = Session.ofEntries(model.getEntries(), configDialog.getConfiguration()
                         .isFollowRedirects());
                 System.out.println("outputting to : " + currentFile.getCanonicalPath());
                 marshaller.marshal(session, currentFile);
@@ -628,9 +634,14 @@ public class ProxyApp extends JFrame implements TransactionRecordedListener {
      * 
      */
     protected void filter() {
-        List<Transaction> transactions = model.getAllTransactions();
+        List<Object> entries = model.getAllEntries();
         model.clear();
-        for (Transaction t : transactions) {
+        for (Object entry : entries) {
+            if (entry instanceof WebSocketMessage) {
+                webSocketMessageRecorded((WebSocketMessage) entry);
+                continue;
+            }
+            Transaction t = (Transaction) entry;
             boolean filtered = true;
             if (Application.shouldInclude(t, configDialog.getInclusions(),
                     configDialog.getExclusions(), false)) {

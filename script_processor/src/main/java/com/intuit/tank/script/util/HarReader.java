@@ -40,6 +40,7 @@ import com.intuit.tank.conversation.Protocol;
 import com.intuit.tank.conversation.Request;
 import com.intuit.tank.conversation.Response;
 import com.intuit.tank.conversation.Transaction;
+import com.intuit.tank.conversation.WebSocketMessage;
 import com.intuit.tank.project.ScriptStep;
 import com.intuit.tank.vm.exception.WatsParseException;
 
@@ -55,9 +56,12 @@ import tools.jackson.databind.json.JsonMapper;
  * Each HAR entry becomes the same {@link Transaction} the Tank Proxy records, so {@link OwaspReader} and the script
  * filters treat both alike. Entries are read one at a time, so a large HAR is never held in memory as a whole tree.
  * <p>
+ * A WebSocket entry (ws: or wss: with a 101 response) becomes the handshake transaction of a WebSocket connection,
+ * and the frames Chrome saves with it under <code>_webSocketMessages</code> become its {@link WebSocketMessage}s.
+ * <p>
  * What is left out:
  * <ul>
- * <li>entries that are not http or https (data:, ws:, chrome-extension:)</li>
+ * <li>entries that are not http, https, ws or wss (data:, chrome-extension:)</li>
  * <li>entries with no response (blocked, cancelled or failed requests)</li>
  * <li>response bodies that are binary (base64) or not text, because script steps keep the response as a string</li>
  * </ul>
@@ -106,19 +110,38 @@ public class HarReader implements RecordedScriptReader {
 
     @Override
     public List<ScriptStep> read(Reader reader) throws WatsParseException {
-        return new OwaspReader().transactionsToRequest(toTransactions(reader));
+        return new OwaspReader().recordingToSteps(toRecording(reader));
     }
 
     /**
-     * Converts a HAR into the transactions the Tank Proxy would have recorded, in the order the requests started.
+     * Converts a HAR into the transactions the Tank Proxy would have recorded, in the order the requests started,
+     * without any WebSocket messages.
      *
      * @throws WatsParseException
      *             if the reader does not hold JSON in HAR form (an object with log.entries)
      */
     public List<Transaction> toTransactions(Reader reader) throws WatsParseException {
+        List<Transaction> result = new ArrayList<>();
+        for (Object item : toRecording(reader)) {
+            if (item instanceof Transaction transaction) {
+                result.add(transaction);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Converts a HAR into what the Tank Proxy would have recorded: {@link Transaction}s and
+     * {@link WebSocketMessage}s in the order they happened.
+     *
+     * @throws WatsParseException
+     *             if the reader does not hold JSON in HAR form (an object with log.entries)
+     */
+    public List<Object> toRecording(Reader reader) throws WatsParseException {
         List<Timed> converted = new ArrayList<>();
         boolean foundEntries = false;
         int skipped = 0;
+        int webSockets = 0;
         try (JsonParser parser = MAPPER.createParser(reader)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
                 throw notHar("expected a JSON object");
@@ -149,8 +172,19 @@ public class HarReader implements RecordedScriptReader {
                         Transaction transaction = toTransaction(entry);
                         if (transaction == null) {
                             skipped++;
-                        } else {
-                            converted.add(new Timed(parseStart(entry), converted.size(), transaction));
+                            continue;
+                        }
+                        converted.add(new Timed(parseStart(entry), converted.size(), transaction));
+                        if (isWebSocket(entry)) {
+                            transaction.setConnectionId("har-" + (++webSockets));
+                            for (JsonNode frame : entry.path("_webSocketMessages")) {
+                                WebSocketMessage message = toMessage(frame, transaction.getConnectionId());
+                                if (message != null) {
+                                    converted.add(new Timed(
+                                            message.getTimestamp() > 0 ? message.getTimestamp() : null,
+                                            converted.size(), message));
+                                }
+                            }
                         }
                     }
                 }
@@ -167,31 +201,66 @@ public class HarReader implements RecordedScriptReader {
             throw new WatsParseException(null, "the HAR has no http or https requests with a response", 0, 0);
         }
         if (skipped > 0) {
-            LOG.info("HAR import skipped {} entries that were not http(s) or had no response", skipped);
+            LOG.info("HAR import skipped {} entries that were not http(s) or WebSocket, or had no response", skipped);
         }
-        // browsers write entries in start order already, but not every tool does
+        // browsers write entries in start order already, but not every tool does; sorting also puts WebSocket
+        // messages among the requests made while the socket was open
         if (converted.stream().allMatch(t -> t.started() != null)) {
-            converted.sort(Comparator.<Timed, OffsetDateTime>comparing(Timed::started).thenComparingInt(Timed::position));
+            converted.sort(Comparator.<Timed, Long>comparing(Timed::started).thenComparingInt(Timed::position));
         }
-        List<Transaction> result = new ArrayList<>(converted.size());
-        converted.forEach(t -> result.add(t.transaction()));
+        List<Object> result = new ArrayList<>(converted.size());
+        converted.forEach(t -> result.add(t.item()));
         return result;
+    }
+
+    private static boolean isWebSocket(JsonNode entry) {
+        String scheme = scheme(entry.path("request").path("url").asString(""));
+        return "ws".equals(scheme) || "wss".equals(scheme);
+    }
+
+    /**
+     * @return the message for one frame Chrome saved, or null for a frame that is neither text nor binary
+     */
+    private static WebSocketMessage toMessage(JsonNode frame, String connectionId) {
+        int opcode = frame.path("opcode").asInt(1);
+        if (opcode != 1 && opcode != 2) {
+            return null;
+        }
+        String data = frame.path("data").asString("");
+        byte[] body;
+        if (opcode == 2) {
+            try {
+                body = Base64.getDecoder().decode(data);
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        } else {
+            body = data.getBytes(StandardCharsets.UTF_8);
+        }
+        // Chrome writes the time as epoch seconds with a fraction
+        long millis = Math.round(frame.path("time").asDouble(0) * 1000);
+        return new WebSocketMessage(connectionId,
+                "send".equals(frame.path("type").asString("")) ? WebSocketMessage.Direction.client
+                        : WebSocketMessage.Direction.server,
+                opcode == 2 ? WebSocketMessage.Type.binary : WebSocketMessage.Type.text, body, millis);
     }
 
     private static WatsParseException notHar(String why) {
         return new WatsParseException(null, "not a HAR file: " + why, 0, 0);
     }
 
-    private static OffsetDateTime parseStart(JsonNode entry) {
+    /** @return when the entry started, in epoch milliseconds, or null if the HAR does not say */
+    private static Long parseStart(JsonNode entry) {
         try {
-            return OffsetDateTime.parse(entry.path("startedDateTime").asString(""));
+            return OffsetDateTime.parse(entry.path("startedDateTime").asString("")).toInstant().toEpochMilli();
         } catch (RuntimeException e) {
             return null;
         }
     }
 
     /**
-     * @return the transaction for one HAR entry, or null when the entry is not an http(s) request that got a response
+     * @return the transaction for one HAR entry, or null when the entry is not an http(s) request that got a
+     *         response, or a WebSocket handshake that was accepted
      */
     static Transaction toTransaction(JsonNode entry) {
         JsonNode req = entry.path("request");
@@ -202,12 +271,14 @@ public class HarReader implements RecordedScriptReader {
         }
         String url = req.path("url").asString("");
         String scheme = scheme(url);
-        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+        boolean webSocket = "ws".equals(scheme) || "wss".equals(scheme);
+        if (webSocket ? status != 101 : (!"http".equals(scheme) && !"https".equals(scheme))) {
             return null;
         }
 
         Request request = new Request();
-        request.setProtocol(Protocol.valueOf(scheme));
+        // a WebSocket handshake is an HTTP request; the recording model has only http and https
+        request.setProtocol("https".equals(scheme) || "wss".equals(scheme) ? Protocol.https : Protocol.http);
         String version = httpVersion(req.path("httpVersion").asString(""));
         request.setFirstLine(req.path("method").asString("GET").toUpperCase(Locale.ROOT) + " " + pathAndQuery(url)
                 + " " + version);
@@ -348,6 +419,7 @@ public class HarReader implements RecordedScriptReader {
         }
     }
 
-    private record Timed(OffsetDateTime started, int position, Transaction transaction) {
+    /** A transaction or WebSocket message with when it happened (epoch milliseconds, or null) and where it was read. */
+    private record Timed(Long started, int position, Object item) {
     }
 }

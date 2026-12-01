@@ -5,6 +5,7 @@ import java.util.stream.Collectors;
 
 import jakarta.xml.bind.annotation.XmlAccessType;
 import jakarta.xml.bind.annotation.XmlAccessorType;
+import jakarta.xml.bind.annotation.XmlAttribute;
 import jakarta.xml.bind.annotation.XmlElement;
 import jakarta.xml.bind.annotation.XmlRootElement;
 import jakarta.xml.bind.annotation.XmlType;
@@ -22,6 +23,20 @@ public class Transaction {
     private Request request;
     @XmlElement(namespace = Namespace.NAMESPACE_V1)
     private Response response;
+    /**
+     * Set only on the handshake of a connection that was upgraded to a WebSocket; the messages recorded on that
+     * connection carry the same id.
+     */
+    @XmlAttribute
+    private String connectionId;
+
+    public String getConnectionId() {
+        return connectionId;
+    }
+
+    public void setConnectionId(String connectionId) {
+        this.connectionId = connectionId;
+    }
 
     /**
      * @return the request

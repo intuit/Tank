@@ -27,6 +27,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.intuit.tank.script.ScriptConstants;
 import com.intuit.tank.common.ScriptAssignment;
 import com.intuit.tank.common.ScriptUtil;
 import com.intuit.tank.dao.ScriptDao;
@@ -160,7 +161,7 @@ public class JobValidator {
             Script s = wrapper.script;
             boolean hasRequest = false;
             for (ScriptStep step : s.getScriptSteps()) {
-                if (step.getType().equals("request")) {
+                if (step.getType().equals("request") || step.getType().equals(ScriptConstants.WEBSOCKET)) {
                     hasRequest = true;
                 } else if (hasRequest && step.getType().equalsIgnoreCase("variable")) {
                     bestPracticeViolations
