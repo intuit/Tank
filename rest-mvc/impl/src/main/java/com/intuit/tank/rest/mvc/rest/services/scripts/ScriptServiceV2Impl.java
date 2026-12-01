@@ -37,6 +37,7 @@ import com.intuit.tank.script.models.*;
 import com.intuit.tank.rest.mvc.rest.util.ResponseUtil;
 import com.intuit.tank.rest.mvc.rest.util.ScriptServiceUtil;
 import com.intuit.tank.script.processor.ScriptProcessor;
+import com.intuit.tank.vm.exception.WatsParseException;
 import com.intuit.tank.script.util.HarReader;
 import com.intuit.tank.script.util.OwaspReader;
 import com.intuit.tank.script.util.RecordedScriptReader;
@@ -182,11 +183,24 @@ public class ScriptServiceV2Impl implements ScriptServiceV2 {
             payload.put("scriptId", Integer.toString(script.getId()));
         } catch (GenericServiceForbiddenAccessException e) {
             throw e;
+        } catch (WatsParseException e) {
+            // the file is wrong, not the server: say why (e.g. not a HAR, or a HAR with no http requests)
+            LOGGER.warn("Recording could not be read: {}", e.getMessage());
+            throw new GenericServiceBadRequestException("scripts", "recording", unreadableRecording(e));
         } catch (Exception e) {
             LOGGER.error("Error uploading script file: {}", e.getMessage(), e);
             throw new GenericServiceCreateOrUpdateException("scripts", "new script via script upload", e);
         }
         return payload;
+    }
+
+    /** The reason, without the "line:column 0:0" that a HAR (which has no XML position) always carries */
+    private static String unreadableRecording(WatsParseException e) {
+        String message = e.getMessage();
+        if (e.getLineNumber() == 0 && e.getColumn() == 0) {
+            message = message.replaceFirst("^Error at line:column 0:0: ", "");
+        }
+        return "The recording could not be read: " + message;
     }
 
     private void sendMsg(BaseEntity entity, ModificationType type) {

@@ -14,6 +14,8 @@ import com.intuit.tank.rest.mvc.rest.util.ResponseUtil;
 import com.intuit.tank.rest.mvc.rest.util.ScriptServiceUtil;
 import com.intuit.tank.script.models.*;
 import com.intuit.tank.script.processor.ScriptProcessor;
+import com.intuit.tank.rest.mvc.rest.controllers.errors.GenericServiceBadRequestException;
+import com.intuit.tank.vm.exception.WatsParseException;
 import com.intuit.tank.script.util.HarReader;
 import com.intuit.tank.script.util.OwaspReader;
 import com.intuit.tank.script.util.RecordedScriptReader;
@@ -346,6 +348,36 @@ class ScriptServiceV2ImplTest {
         ArgumentCaptor<RecordedScriptReader> reader = ArgumentCaptor.forClass(RecordedScriptReader.class);
         verify(mockProcessor).getScriptSteps(any(java.io.Reader.class), any(), reader.capture());
         return reader.getValue();
+    }
+
+    private GenericServiceBadRequestException badRecording(WatsParseException parseError) throws IOException {
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.getInputStream()).thenReturn(new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)));
+        ScriptProcessor mockProcessor = mock(ScriptProcessor.class);
+        when(mockProcessor.getScriptSteps(any(java.io.Reader.class), any(), any(RecordedScriptReader.class))).thenThrow(parseError);
+
+        try (MockedConstruction<ScriptDao> daoMock = Mockito.mockConstruction(ScriptDao.class,
+                (mock, ctx) -> when(mock.findById(0)).thenReturn(null));
+             MockedConstruction<ServletInjector> injectorMock = Mockito.mockConstruction(ServletInjector.class,
+                (mock, ctx) -> when(mock.getManagedBean(eq(servletContext), eq(ScriptProcessor.class))).thenReturn(mockProcessor))) {
+            return assertThrows(GenericServiceBadRequestException.class,
+                    () -> service.createScript("Bad", null, "recording", null, null, null, file));
+        }
+    }
+
+    @Test
+    void createScript_recordingPath_unreadableHarIsABadRequestThatSaysWhy() throws IOException {
+        GenericServiceBadRequestException e = badRecording(
+                new WatsParseException(null, "the HAR has no http or https requests with a response", 0, 0));
+
+        assertEquals("The recording could not be read: the HAR has no http or https requests with a response", e.getMessage());
+    }
+
+    @Test
+    void createScript_recordingPath_unreadableXmlKeepsItsPosition() throws IOException {
+        GenericServiceBadRequestException e = badRecording(new WatsParseException(null, "unexpected element", 3, 14));
+
+        assertEquals("The recording could not be read: Error at line:column 3:14: unexpected element", e.getMessage());
     }
 
     @Test
