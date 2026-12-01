@@ -1,3 +1,20 @@
+# 5.1.1 (Tue Dec 01 2026)
+
+#### 🐛 Bug Fix
+
+- Smaller dependency fixes (Groovy 4, drop exp4j and jsr305, SLF4J binding) [#589](https://github.com/intuit/Tank/pull/589) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### 🔩 Dependency Updates
+
+- Bump react-router from 8.4.0 to 8.5.1 in /web/web_react [#591](https://github.com/intuit/Tank/pull/591) ([@dependabot[bot]](https://github.com/dependabot[bot]))
+
+#### Authors: 2
+
+- [@dependabot[bot]](https://github.com/dependabot[bot])
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.1.0 (Tue Nov 24 2026)
 
 #### 🚀 Enhancement
