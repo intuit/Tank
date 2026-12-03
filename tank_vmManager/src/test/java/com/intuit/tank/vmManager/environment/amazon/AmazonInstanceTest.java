@@ -100,6 +100,8 @@ public class AmazonInstanceTest {
         List<RunInstancesRequest> requests = argumentCaptor.getAllValues();
         assertEquals("[m8g.xlarge:1]",
                 requests.stream().map(request -> request.instanceType() + ":" + request.maxCount() ).toList().toString());
+        assertEquals(Boolean.TRUE, requests.get(0).monitoring().enabled(),
+                "detailed monitoring gives the one-minute EC2 CPUUtilization the job page plots");
     }
 
     @Test

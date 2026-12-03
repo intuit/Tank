@@ -240,7 +240,7 @@ public class AmazonInstance implements IEnvironmentInstance {
                     runInstancesRequestTemplate.imageId(image)
                             .keyName(keyPair)
                             .placement(Placement.builder().tenancy(tenancy).build())
-                            .monitoring(RunInstancesMonitoringEnabled.builder().build())
+                            .monitoring(RunInstancesMonitoringEnabled.builder().enabled(true).build())
                             .userData(userData);
 
                     Collection<String> c = instanceDescription.getSecurityGroupIds();

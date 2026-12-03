@@ -252,7 +252,6 @@ The controller reads agent CPU, memory, JVM and TCP metrics from CloudWatch for 
 | `agent-metrics/poll-interval-seconds` | `60` | How often to poll CloudWatch. Minimum 15. |
 | `agent-metrics/retention-points` | `60` | Data points kept per agent. Minimum 2. |
 | `agent-metrics/finished-job-grace-minutes` | `15` | How long to keep collecting after a job finishes. |
-| `agent-metrics/vcpus` | `0` | The agents' vCPU count. CloudWatch reports CPU as a percentage of one core; with this set, Tank divides by it. `0` caps the figure at 100 instead. |
 
 ## Security: `security`
 

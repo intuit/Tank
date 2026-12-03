@@ -316,14 +316,6 @@ public class VmManagerConfig implements Serializable {
     }
 
     /**
-     * vCPUs of the agent instances ({@code agent-metrics/vcpus}, default 0 = unknown). CloudWatch's
-     * {@code procstat_cpu_usage} is percent of one core, so with a count it is divided by it; without, it is capped at 100.
-     */
-    public int getAgentMetricsVcpus() {
-        return Math.max(0, config.getInt("agent-metrics/vcpus", 0));
-    }
-
-    /**
      *
      * @return
      */
