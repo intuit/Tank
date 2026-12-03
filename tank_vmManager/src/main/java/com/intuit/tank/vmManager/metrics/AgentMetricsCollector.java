@@ -84,6 +84,8 @@ public class AgentMetricsCollector {
     private static final Logger LOG = LogManager.getLogger(AgentMetricsCollector.class);
 
     static final String AGENT_NAMESPACE = "CWAgent";
+    /** EC2's own metrics, which cover the whole instance and need no agent on it */
+    static final String EC2_NAMESPACE = "AWS/EC2";
     /** GetMetricData accepts at most 500 queries per call */
     static final int MAX_QUERIES = 500;
     static final int PERIOD_SECONDS = 60;
@@ -99,31 +101,44 @@ public class AgentMetricsCollector {
 
     private static final double BYTES_PER_MB = 1024d * 1024d;
 
-    /** What is read from CloudWatch for each agent: the metric name behind each query */
+    /**
+     * What is read from CloudWatch for each agent: the metric name behind each query. The CWAgent ones are found with
+     * {@code ListMetrics}; CPU comes from EC2 under the plain InstanceId dimension, so there is nothing to look up.
+     */
     private enum Source {
-        CPU(AgentMetric.CPU, "procstat_cpu_usage"),
-        MEM(AgentMetric.MEM, "mem_used_percent"),
-        HEAP_USED(AgentMetric.HEAP, "jvm.memory.heap.used"),
-        HEAP_MAX(null, "jvm.memory.heap.max"),
-        THREADS(AgentMetric.THREADS, "jvm.threads.count"),
-        GC(AgentMetric.GC, "jvm.gc.collections.elapsed"),
-        TCP(AgentMetric.TCP, "netstat_tcp_established");
+        CPU(AgentMetric.CPU, EC2_NAMESPACE, "CPUUtilization"),
+        MEM(AgentMetric.MEM, AGENT_NAMESPACE, "mem_used_percent"),
+        HEAP_USED(AgentMetric.HEAP, AGENT_NAMESPACE, "jvm.memory.heap.used"),
+        HEAP_MAX(null, AGENT_NAMESPACE, "jvm.memory.heap.max"),
+        THREADS(AgentMetric.THREADS, AGENT_NAMESPACE, "jvm.threads.count"),
+        GC(AgentMetric.GC, AGENT_NAMESPACE, "jvm.gc.collections.elapsed"),
+        TCP(AgentMetric.TCP, AGENT_NAMESPACE, "netstat_tcp_established");
 
         final AgentMetric metric;
+        final String namespace;
         final String name;
 
-        Source(AgentMetric metric, String name) {
+        Source(AgentMetric metric, String namespace, String name) {
             this.metric = metric;
+            this.namespace = namespace;
             this.name = name;
+        }
+
+        /** Whether its dimensions are found with ListMetrics (the CWAgent ones) rather than fixed */
+        boolean discovered() {
+            return AGENT_NAMESPACE.equals(namespace);
         }
     }
 
+    private static final long DISCOVERED_SOURCES = java.util.Arrays.stream(Source.values())
+            .filter(Source::discovered).count();
+
     /** The tunables, read from {@code agent-metrics/*} in the VM manager settings */
-    public record Settings(boolean enabled, int pollSeconds, int retentionPoints, int graceMinutes, int vcpus) {
+    public record Settings(boolean enabled, int pollSeconds, int retentionPoints, int graceMinutes) {
         static Settings load() {
             VmManagerConfig c = new TankConfig().getVmManagerConfig();
             return new Settings(c.isAgentMetricsEnabled(), c.getAgentMetricsPollSeconds(),
-                    c.getAgentMetricsRetentionPoints(), c.getAgentMetricsGraceMinutes(), c.getAgentMetricsVcpus());
+                    c.getAgentMetricsRetentionPoints(), c.getAgentMetricsGraceMinutes());
         }
     }
 
@@ -319,7 +334,8 @@ public class AgentMetricsCollector {
         for (String instanceId : instances.keySet()) {
             Resolved r = resolved.get(instanceId);
             for (Source source : Source.values()) {
-                List<Dimension> dims = r.dimensions.get(source);
+                List<Dimension> dims = source.discovered() ? r.dimensions.get(source)
+                        : List.of(Dimension.builder().name("InstanceId").value(instanceId).build());
                 if (dims != null) {
                     queries.add(new Query("q" + queries.size(), instanceId, source, dims));
                 }
@@ -354,7 +370,7 @@ public class AgentMetricsCollector {
             byId.put(q.id, q);
             dataQueries.add(MetricDataQuery.builder().id(q.id).returnData(true)
                     .metricStat(MetricStat.builder()
-                            .metric(Metric.builder().namespace(AGENT_NAMESPACE).metricName(q.source.name)
+                            .metric(Metric.builder().namespace(q.source.namespace).metricName(q.source.name)
                                     .dimensions(q.dimensions).build())
                             .period(PERIOD_SECONDS).stat("Average").build())
                     .build());
@@ -381,7 +397,7 @@ public class AgentMetricsCollector {
                     switch (q.source) {
                         case HEAP_USED -> heapUsed.computeIfAbsent(instanceId, k -> new HashMap<>()).put(time, value);
                         case HEAP_MAX -> heapMax.computeIfAbsent(instanceId, k -> new HashMap<>()).put(time, value);
-                        case CPU -> store.record(jobId, instanceId, AgentMetric.CPU, time, cpu(value));
+                        case CPU -> store.record(jobId, instanceId, AgentMetric.CPU, time, Math.min(100d, value));
                         default -> store.record(jobId, instanceId, q.source.metric, time, value);
                     }
                 }
@@ -401,12 +417,6 @@ public class AgentMetricsCollector {
         });
         heapMax.forEach((instanceId, max) -> max.entrySet().stream().max(Map.Entry.comparingByKey())
                 .ifPresent(e -> store.setHeapMaxMb(instances.get(instanceId), instanceId, e.getValue() / BYTES_PER_MB)));
-    }
-
-    /** procstat_cpu_usage is percent of one core: per vCPU when the count is configured, else capped at 100 */
-    private double cpu(double value) {
-        int vcpus = settings.vcpus();
-        return Math.min(100d, vcpus > 0 ? value / vcpus : value);
     }
 
     /**
@@ -465,7 +475,7 @@ public class AgentMetricsCollector {
                     .nextToken(token).build());
             for (Metric metric : response.metrics()) {
                 for (Source source : Source.values()) {
-                    if (source.name.equals(metric.metricName()) && better(metric.dimensions(), found.get(source))) {
+                    if (source.discovered() && source.name.equals(metric.metricName()) && better(metric.dimensions(), found.get(source))) {
                         found.put(source, metric.dimensions());
                     }
                 }
@@ -475,7 +485,7 @@ public class AgentMetricsCollector {
         return found;
     }
 
-    /** The java process for procstat, the TankAgent service for the rest, else the first seen */
+    /** The TankAgent service, else the first seen */
     private static boolean better(List<Dimension> candidate, List<Dimension> current) {
         return current == null || score(candidate) > score(current);
     }
@@ -483,9 +493,6 @@ public class AgentMetricsCollector {
     private static int score(List<Dimension> dims) {
         int score = 0;
         for (Dimension d : dims) {
-            if ("exe".equals(d.name()) && "java".equals(d.value())) {
-                score += 2;
-            }
             if ("Service".equals(d.name()) && "TankAgent".equals(d.value())) {
                 score += 1;
             }
@@ -506,7 +513,7 @@ public class AgentMetricsCollector {
         }
 
         boolean complete() {
-            return dimensions.size() == Source.values().length;
+            return dimensions.size() == DISCOVERED_SOURCES;
         }
     }
 

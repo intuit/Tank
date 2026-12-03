@@ -49,7 +49,7 @@ public class AgentMetricsCollectorTest {
 
     private static final Instant NOW = Instant.parse("2026-11-06T19:22:30Z");
     private static final Instant SAMPLE = Instant.parse("2026-11-06T19:22:00Z");
-    private static final AgentMetricsCollector.Settings SETTINGS = new AgentMetricsCollector.Settings(true, 60, 60, 15, 0);
+    private static final AgentMetricsCollector.Settings SETTINGS = new AgentMetricsCollector.Settings(true, 60, 60, 15);
 
     private final VMTracker tracker = mock(VMTracker.class);
     private final CloudWatchClientFactory factory = mock(CloudWatchClientFactory.class);
@@ -160,10 +160,15 @@ public class AgentMetricsCollectorTest {
         verify(west).getMetricData(request.capture());
         Map<String, List<Dimension>> byName = request.getValue().metricDataQueries().stream().collect(Collectors.toMap(
                 q -> q.metricStat().metric().metricName(), q -> q.metricStat().metric().dimensions()));
-        assertEquals(List.of(dim("InstanceId", "i-1"), dim("Service", "TankAgent"), dim("exe", "java"),
-                dim("pid_finder", "native")), byName.get("procstat_cpu_usage"), "the java process, not a stray one");
-        assertEquals("CWAgent", request.getValue().metricDataQueries().get(0).metricStat().metric().namespace());
-        assertEquals(60, request.getValue().metricDataQueries().get(0).metricStat().period());
+        assertEquals(List.of(dim("InstanceId", "i-1"), dim("Service", "TankAgent")), byName.get("mem_used_percent"));
+        MetricDataQuery cpu = request.getValue().metricDataQueries().stream()
+                .filter(q -> q.metricStat().metric().metricName().equals("CPUUtilization")).findFirst().orElseThrow();
+        assertEquals("AWS/EC2", cpu.metricStat().metric().namespace(), "CPU is the whole instance, from EC2");
+        assertEquals(List.of(dim("InstanceId", "i-1")), cpu.metricStat().metric().dimensions());
+        assertEquals(60, cpu.metricStat().period());
+        assertEquals("CWAgent", request.getValue().metricDataQueries().stream()
+                .filter(q -> q.metricStat().metric().metricName().equals("mem_used_percent")).findFirst().orElseThrow()
+                .metricStat().metric().namespace());
     }
 
     @Test
@@ -185,7 +190,7 @@ public class AgentMetricsCollectorTest {
     @Test
     public void agentsWithoutJvmMetricsGetNullSeriesAndAreLookedUpAgainLater() {
         when(west.listMetrics(any(ListMetricsRequest.class))).thenAnswer(i -> metrics(i.getArgument(0),
-                "procstat_cpu_usage", "mem_used_percent", "netstat_tcp_established"));
+                "mem_used_percent", "netstat_tcp_established"));
         job("1", agent("i-old", VMRegion.US_WEST_2));
         AgentMetricsCollector collector = collector(id -> true);
 
@@ -193,7 +198,7 @@ public class AgentMetricsCollectorTest {
 
         ArgumentCaptor<GetMetricDataRequest> request = ArgumentCaptor.forClass(GetMetricDataRequest.class);
         verify(west).getMetricData(request.capture());
-        assertEquals(3, request.getValue().metricDataQueries().size(), "only what the agent publishes is queried");
+        assertEquals(3, request.getValue().metricDataQueries().size(), "CPU from EC2, plus what the agent publishes");
         AgentMetricsSnapshot.Agent agent = store.snapshot("1").agents().get(0);
         assertEquals(Arrays.asList((Double) null), agent.metrics().get(AgentMetric.HEAP));
         assertEquals(Arrays.asList((Double) null), agent.metrics().get(AgentMetric.THREADS));
@@ -209,17 +214,18 @@ public class AgentMetricsCollectorTest {
     }
 
     @Test
-    public void cpuIsDividedByVcpusWhenKnownElseCappedAt100() {
-        when(west.getMetricData(any(GetMetricDataRequest.class))).thenAnswer(i -> data(i.getArgument(0), 180));
+    public void cpuComesFromEc2AndIsCappedAt100() {
+        when(west.getMetricData(any(GetMetricDataRequest.class))).thenAnswer(i -> data(i.getArgument(0), 70));
         job("1", agent("i-1", VMRegion.US_WEST_2));
 
         collector(id -> true).tick();
-        assertEquals(List.of(100d), store.snapshot("1").agents().get(0).metrics().get(AgentMetric.CPU));
+        assertEquals(List.of(70d), store.snapshot("1").agents().get(0).metrics().get(AgentMetric.CPU));
 
         AgentMetricsStore other = new AgentMetricsStore();
-        new AgentMetricsCollector(tracker, other, factory, clock,
-                new AgentMetricsCollector.Settings(true, 60, 60, 15, 2), id -> true).tick();
-        assertEquals(List.of(90d), other.snapshot("1").agents().get(0).metrics().get(AgentMetric.CPU));
+        when(west.getMetricData(any(GetMetricDataRequest.class))).thenAnswer(i -> data(i.getArgument(0), 100.4));
+        collector(id -> true);
+        new AgentMetricsCollector(tracker, other, factory, clock, SETTINGS, id -> true).tick();
+        assertEquals(List.of(100d), other.snapshot("1").agents().get(0).metrics().get(AgentMetric.CPU));
     }
 
     @Test
@@ -402,33 +408,26 @@ public class AgentMetricsCollectorTest {
         return Dimension.builder().name(name).value(value).build();
     }
 
-    private static final List<String> ALL = List.of("procstat_cpu_usage", "mem_used_percent", "jvm.memory.heap.used",
+    private static final List<String> ALL = List.of("mem_used_percent", "jvm.memory.heap.used",
             "jvm.memory.heap.max", "jvm.threads.count", "jvm.gc.collections.elapsed", "netstat_tcp_established");
 
     private static ListMetricsResponse allMetrics(ListMetricsRequest request) {
         return metrics(request, ALL.toArray(new String[0]));
     }
 
-    /** What the CloudWatch agent publishes for the instance; procstat also has a stray non-java series */
+    /** What the CloudWatch agent publishes for the instance */
     private static ListMetricsResponse metrics(ListMetricsRequest request, String... names) {
         String id = request.dimensions().get(0).value();
         List<Metric> metrics = new ArrayList<>();
         for (String name : names) {
-            if (name.startsWith("procstat")) {
-                metrics.add(Metric.builder().metricName(name).dimensions(dim("InstanceId", id), dim("Service", "TankAgent"),
-                        dim("exe", "bash"), dim("pid_finder", "native")).build());
-                metrics.add(Metric.builder().metricName(name).dimensions(dim("InstanceId", id), dim("Service", "TankAgent"),
-                        dim("exe", "java"), dim("pid_finder", "native")).build());
-            } else {
-                metrics.add(Metric.builder().metricName(name).dimensions(dim("InstanceId", id), dim("Service", "TankAgent")).build());
-            }
+            metrics.add(Metric.builder().metricName(name).dimensions(dim("InstanceId", id), dim("Service", "TankAgent")).build());
         }
         return ListMetricsResponse.builder().metrics(metrics).build();
     }
 
     /** One sample at SAMPLE per query: cpu as given, mem 60, heap 512 MB of 2048, threads 700, gc 30, tcp 1500 */
     private static GetMetricDataResponse data(GetMetricDataRequest request, double cpu) {
-        Map<String, Double> values = Map.of("procstat_cpu_usage", cpu, "mem_used_percent", 60d,
+        Map<String, Double> values = Map.of("CPUUtilization", cpu, "mem_used_percent", 60d,
                 "jvm.memory.heap.used", 512d * 1024 * 1024, "jvm.memory.heap.max", 2048d * 1024 * 1024,
                 "jvm.threads.count", 700d, "jvm.gc.collections.elapsed", 30d, "netstat_tcp_established", 1500d);
         List<MetricDataResult> results = new ArrayList<>();

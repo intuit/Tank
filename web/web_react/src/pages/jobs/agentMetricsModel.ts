@@ -41,7 +41,7 @@ export const METRICS: Record<MetricKey, MetricInfo> = {
   cpu: {
     key: 'cpu',
     label: 'CPU',
-    source: 'CWAgent procstat_cpu_usage (java), per vCPU',
+    source: 'EC2 CPUUtilization (whole instance)',
     unit: '%',
     warnAt: 80,
     dangerAt: 90,

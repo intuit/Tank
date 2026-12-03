@@ -17,7 +17,7 @@ package com.intuit.tank.vmManager.metrics;
  * The figures kept per agent. {@code key} is the name the REST API and the UI use.
  */
 public enum AgentMetric {
-    /** CWAgent procstat_cpu_usage (java process), per vCPU when the count is configured, else capped at 100 */
+    /** EC2 CPUUtilization: the whole instance, averaged over its vCPUs. Needs detailed monitoring for one-minute points */
     CPU("cpu"),
     /** CWAgent mem_used_percent */
     MEM("mem"),
