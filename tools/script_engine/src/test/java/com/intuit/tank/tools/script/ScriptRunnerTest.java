@@ -138,4 +138,15 @@ class ScriptRunnerTest {
         ScriptEngine second = JsEngineFactory.createJsEngine();
         assertNotSame(first, second, "Each call should return a fresh engine instance");
     }
+
+    @Test
+    void testClosedEngineLeavesSharedEngineUsable() throws Exception {
+        ScriptEngine first = JsEngineFactory.createJsEngine();
+        first.eval("var a = 1 + 1;");
+        JsEngineFactory.close(first);
+        JsEngineFactory.close(null);
+        ScriptEngine second = JsEngineFactory.createJsEngine();
+        assertEquals(3, ((Number) second.eval("1 + 2")).intValue());
+        JsEngineFactory.close(second);
+    }
 }

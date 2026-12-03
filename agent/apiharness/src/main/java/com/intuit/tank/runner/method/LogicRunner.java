@@ -16,6 +16,8 @@ package com.intuit.tank.runner.method;
 import java.util.HashMap;
 import java.util.Map;
 
+import javax.script.ScriptEngine;
+
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -58,9 +60,11 @@ class LogicRunner implements Runner {
             inputs.put("response", tsc.getResponse());
         }
         String scriptToRun = new LogicScriptUtil().buildScript(step.getScript());
+        ScriptEngine engine = null;
         try {
+            engine = JsEngineFactory.createJsEngine();
             ScriptIOBean ioBean = new ScriptRunner().runScript(step.getName(), scriptToRun,
-                    JsEngineFactory.createJsEngine(), inputs, outputLogger);
+                    engine, inputs, outputLogger);
             String action = (String) ioBean.getOutput("action");
             if (action != null) {
                 ret = handleAction(action);
@@ -71,6 +75,8 @@ class LogicRunner implements Runner {
             LOG.error("Script:\n" + scriptToRun);
             step.setOnFail(TankConstants.HTTP_CASE_ABORT);
             ret = TankConstants.HTTP_CASE_FAIL;
+        } finally {
+            JsEngineFactory.close(engine);
         }
         return ret;
     }
