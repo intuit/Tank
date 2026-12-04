@@ -1,3 +1,17 @@
+# 5.1.3 (Fri Dec 04 2026)
+
+#### 🐛 Bug Fix
+
+- fix: share one GraalVM engine across JS logic steps and close each context [#594](https://github.com/intuit/Tank/pull/594) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+- feat: plot EC2 CPUUtilization for agent CPU and launch agents with detailed monitoring [#595](https://github.com/intuit/Tank/pull/595) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+- Say why a recording could not be read, and add HAR upload integration tests [#593](https://github.com/intuit/Tank/pull/593) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.1.2 (Tue Dec 01 2026)
 
 #### 🐛 Bug Fix
