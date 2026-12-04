@@ -109,6 +109,7 @@ public class APITestHarness {
     private volatile AgentCommandWebSocketServer commandWebSocketServer;
 
     private Date send = new Date();
+    private final Object sendLock = new Object();
     private static final int interval = 15; // SECONDS
 
     /**
@@ -889,9 +890,21 @@ public class APITestHarness {
     public void queueTimingResult(TankResult result) {
     	if (logTiming) {
 		    results.add(result);
-		    if (send.before(new Date())) {
-		        sendBatchToDB(true);
-				send = DateUtils.addSeconds(new Date(), interval);
+		    // decided under one lock, so of the many user threads that find a send due, one sends
+		    boolean sendDue = false;
+		    synchronized (sendLock) {
+		        if (send.before(new Date())) {
+		            send = DateUtils.addSeconds(new Date(), interval);
+		            sendDue = true;
+		        }
+		    }
+		    if (sendDue) {
+		        try {
+		            sendBatchToDB(true);
+		        } catch (Exception e) {
+		            // a user thread calls this: reporting trouble must not fail its request
+		            LOG.error(LogUtil.getLogMessage("Error sending results to the database: " + e.getMessage()), e);
+		        }
 		    }
     	}
     }

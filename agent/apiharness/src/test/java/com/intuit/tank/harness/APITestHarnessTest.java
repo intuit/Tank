@@ -37,6 +37,11 @@ import java.io.PrintStream;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import com.intuit.tank.reporting.api.ResultsReporter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +51,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -293,6 +300,55 @@ public class APITestHarnessTest {
         instance.runConcurrentTestPlans(); // Run nonlinear workflow
 
         assertEquals(0.7, instance.getAgentRunData().getTargetRampRate());
+    }
+
+    @Test
+    public void queueTimingResult_Given_Many_Threads_With_A_Send_Due_Sends_Once() throws Exception {
+        ResultsReporter reporter = Mockito.mock(ResultsReporter.class);
+        setField(instance, "resultsReporter", reporter);
+        setField(instance, "send", new Date(0));
+        int threads = 8;
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    instance.queueTimingResult(new TankResult());
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (Future<?> f : futures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // each of the threads found the send due; only the one that moved the deadline sends
+        verify(reporter, Mockito.times(1)).sendTimingResults(any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    public void queueTimingResult_Given_Reporter_Failure_Does_Not_Fail_The_Calling_Thread() throws Exception {
+        ResultsReporter reporter = Mockito.mock(ResultsReporter.class);
+        Mockito.doThrow(new IllegalStateException("Unable to load region")).when(reporter)
+                .sendTimingResults(any(), any(), any(), anyBoolean());
+        setField(instance, "resultsReporter", reporter);
+        setField(instance, "send", new Date(0));
+
+        // runs on a user's request thread: an error here would be recorded as a failed request
+        assertDoesNotThrow(() -> instance.queueTimingResult(new TankResult()));
+
+        verify(reporter).sendTimingResults(any(), any(), any(), anyBoolean());
+    }
+
+    private static void setField(Object target, String name, Object value) throws ReflectiveOperationException {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 
     @Test

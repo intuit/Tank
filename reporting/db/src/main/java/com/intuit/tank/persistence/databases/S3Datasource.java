@@ -53,10 +53,12 @@ public class S3Datasource implements IDatabase {
 	private static final Logger LOG = LogManager.getLogger(S3Datasource.class);
 
 	private S3AsyncClient s3Client;
-	private String hostname = "fail";
-    private String metricString = "";
-	private String tags = "";
-	private String bucketName = "";
+	// resolved on first use and then kept: looking either up goes to the instance metadata service or DNS, and
+	// every user thread on an agent sends through this one shared instance
+	private volatile String hostname;
+	private volatile String region;
+	// the bucket the last send used, which getDatabaseName reports
+	private volatile String bucketName = "";
 
 	private HierarchicalConfiguration<ImmutableNode> resultsProviderConfig =
 			new TankConfig().getVmManagerConfig().getResultsProviderConfig();
@@ -96,24 +98,27 @@ public class S3Datasource implements IDatabase {
 	@Override
 	public void addTimingResults(String tableName, List<TankResult> results, boolean asynch) {
 		LOG.trace("Starting addTimingResults with " + results.size() + " items");
+		String metricString = "";
+		String tags = "";
+		String configuredBucket = "";
 		if (resultsProviderConfig != null) {
-			try {
-				metricString = resultsProviderConfig.getString("metricString","test.tank.transaction");
-				tags = resultsProviderConfig.getString("tags", ""); //Example "bu=ctg app=tto pool=agent service=tank env=prf"
-				bucketName = resultsProviderConfig.getString("bucket", "tank-test");
-				hostname = InetAddress.getLocalHost().getHostName();
-			} catch (UnknownHostException e) {
-                LOG.error("Failed to get hostname {}", e.toString(), e);
-			}
+			metricString = resultsProviderConfig.getString("metricString","test.tank.transaction");
+			tags = resultsProviderConfig.getString("tags", ""); //Example "bu=ctg app=tto pool=agent service=tank env=prf"
+			configuredBucket = resultsProviderConfig.getString("bucket", "tank-test");
 		} else {
 			LOG.error("Results Provider Config is Empty. Please update settings.xml to include S3Datasource Configuration");
 		}
 
-		String region = new DefaultAwsRegionProviderChain().getRegion().toString();
-
-		if (bucketName.endsWith("-")) {
-			bucketName = bucketName.concat(region);
+		String hostname = getHostname();
+		String region = getRegion();
+		if (region == null) {
+			// not fatal to the caller: this runs on a user's request thread, and a lookup that failed once is retried
+			LOG.error("Dropping {} timing results: the AWS region could not be determined", results.size());
+			return;
 		}
+
+		final String bucket = configuredBucket.endsWith("-") ? configuredBucket.concat(region) : configuredBucket;
+		this.bucketName = bucket;
 
 		StringBuilder sb = new StringBuilder();
 		String jobId = results.get(0).getJobId();
@@ -164,22 +169,50 @@ public class S3Datasource implements IDatabase {
 			}
 			LOG.trace("Sending to S3: " + sb.toString());
 			PutObjectRequest.Builder request = PutObjectRequest.builder()
-					.bucket(bucketName)
+					.bucket(bucket)
 					.key("TANK-AgentData-" + UUID.randomUUID() + ".log")
 					.acl(ObjectCannedACL.BUCKET_OWNER_FULL_CONTROL);
 			s3Client.putObject(request.build(), AsyncRequestBody.fromString(sb.toString()))
 					.whenComplete((response, throwable) -> {
 						if (throwable != null) {
-                            LOG.error("Failed to push results to S3 bucket={}: {}", bucketName, throwable.getMessage(), throwable);
+                            LOG.error("Failed to push results to S3 bucket={}: {}", bucket, throwable.getMessage(), throwable);
 						}
 					});
 		} catch (SdkClientException ase) {
-            LOG.error("SdkClientException: which means your request made it to Amazon S3, but was rejected with an error response for some reason. bucket={},{}", bucketName, ase.getMessage(), ase);
+            LOG.error("SdkClientException: which means your request made it to Amazon S3, but was rejected with an error response for some reason. bucket={},{}", bucket, ase.getMessage(), ase);
 		} catch (S3Exception ace) {
-            LOG.error("S3Exception: which means the client encountered an internal error while trying to communicate with S3, such as not being able to access the network. bucket={},{}", bucketName, ace.getMessage(), ace);
+            LOG.error("S3Exception: which means the client encountered an internal error while trying to communicate with S3, such as not being able to access the network. bucket={},{}", bucket, ace.getMessage(), ace);
 		} catch (Exception e) {
             LOG.error("Error: {}", e.getMessage(), e);
 		}
+	}
+
+	private String getHostname() {
+		String name = hostname;
+		if (name == null) {
+			try {
+				name = InetAddress.getLocalHost().getHostName();
+				hostname = name;
+			} catch (UnknownHostException e) {
+				LOG.error("Failed to get hostname {}", e.toString(), e);
+				name = "fail";
+			}
+		}
+		return name;
+	}
+
+	/** @return the AWS region, looked up once, or null if it can't be determined now (the next call tries again) */
+	private String getRegion() {
+		String found = region;
+		if (found == null) {
+			try {
+				found = new DefaultAwsRegionProviderChain().getRegion().toString();
+				region = found;
+			} catch (SdkClientException e) {
+				LOG.warn("Unable to determine the AWS region: {}", e.getMessage());
+			}
+		}
+		return found;
 	}
 
 	@Override
