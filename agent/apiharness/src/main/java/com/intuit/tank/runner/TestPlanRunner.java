@@ -13,6 +13,7 @@ package com.intuit.tank.runner;
  * #L%
  */
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -31,6 +32,7 @@ import com.intuit.tank.harness.data.HDTestPlan;
 import com.intuit.tank.harness.data.HDTestVariables;
 import com.intuit.tank.harness.data.HDVariable;
 import com.intuit.tank.harness.data.RequestStep;
+import com.intuit.tank.harness.data.WebSocketStep;
 import com.intuit.tank.harness.data.TestStep;
 import com.intuit.tank.harness.logging.LogEvent;
 import com.intuit.tank.harness.logging.LogUtil;
@@ -43,6 +45,7 @@ import com.intuit.tank.harness.test.data.Variables;
 import com.intuit.tank.http.BaseRequest;
 import com.intuit.tank.http.BaseResponse;
 import com.intuit.tank.http.TankHttpClient;
+import com.intuit.tank.http.TankWebSocket;
 import com.intuit.tank.runner.method.TestStepRunner;
 import com.intuit.tank.runner.method.TimerMap;
 import com.intuit.tank.script.ScriptConstants;
@@ -67,6 +70,7 @@ public class TestPlanRunner implements Runnable {
     private FlowController flowController;
     private boolean finished = false;
     private Map<String, String> headerMap;
+    private final Map<String, TankWebSocket> webSockets = new HashMap<>();
 
     private static final class AgentHeaders {
         private static final Map<String, String> MAP = new TankConfig().getAgentConfig().getRequestHeaderMap();
@@ -100,6 +104,20 @@ public class TestPlanRunner implements Runnable {
 
     public TankHttpClient getHttpClient() {
         return this.tankHttpClient;
+    }
+
+    /**
+     * This user's open WebSocket connections by the name the script gave them. Only touched from the user's own
+     * thread.
+     */
+    public Map<String, TankWebSocket> getWebSockets() {
+        return webSockets;
+    }
+
+    /** Drops every WebSocket the user still has open, so none outlives the user or leaks into a restarted plan. */
+    private void closeWebSockets() {
+        webSockets.values().forEach(TankWebSocket::abort);
+        webSockets.clear();
     }
 
     public void setUniqueName(String name) {
@@ -148,6 +166,7 @@ public class TestPlanRunner implements Runnable {
                         scriptGroupLoop = hdScriptGroup.getLoop();
                         break;
                     } catch (RestartScriptException e) {
+                        closeWebSockets();
                         i = 0;
                         continue mainLoop;
                     }
@@ -167,6 +186,7 @@ public class TestPlanRunner implements Runnable {
         } catch (Throwable e) {
             LOG.error(LogUtil.getLogMessage("Unexpected exception in test: " + e.toString()), e);
         } finally {
+            closeWebSockets();
             if (tankHttpClient != null) {
                 tankHttpClient.close();
             }
@@ -258,7 +278,21 @@ public class TestPlanRunner implements Runnable {
 
     private boolean checkGotoGroupUseCase(HDScriptUseCase hdScriptUseCase, String gotoGroup) {
         List<TestStep> scriptSteps = hdScriptUseCase.getScriptSteps();
-        return scriptSteps.stream().filter(testStep -> testStep instanceof RequestStep).map(testStep -> (RequestStep) testStep).anyMatch(rs -> gotoGroup.equals(rs.getScriptGroupName()));
+        return scriptSteps.stream().anyMatch(testStep -> gotoGroup.equals(scriptGroupNameOf(testStep)));
+    }
+
+    /**
+     * The script group a step belongs to, for goto and skip-group matching. Only request and WebSocket steps carry
+     * one for this purpose; other steps return null.
+     */
+    private static String scriptGroupNameOf(TestStep testStep) {
+        if (testStep instanceof RequestStep) {
+            return ((RequestStep) testStep).getScriptGroupName();
+        }
+        if (testStep instanceof WebSocketStep) {
+            return ((WebSocketStep) testStep).getScriptGroupName();
+        }
+        return null;
     }
 
     private void runScriptSteps(HDScriptUseCase hdScriptUseCase) throws KillScriptException,
@@ -286,10 +320,10 @@ public class TestPlanRunner implements Runnable {
             logEvent.setStep(testStep);
             testStep.setParent(hdScriptUseCase);
             if (gotoGroup != null) {
-                if (testStep instanceof RequestStep) {
-                    RequestStep rs = (RequestStep) testStep;
-                    logEvent.setStepGroupName(rs.getScriptGroupName());
-                    if (!gotoGroup.equalsIgnoreCase(rs.getScriptGroupName())) {
+                if (testStep instanceof RequestStep || testStep instanceof WebSocketStep) {
+                    String stepGroupName = scriptGroupNameOf(testStep);
+                    logEvent.setStepGroupName(stepGroupName);
+                    if (!gotoGroup.equalsIgnoreCase(stepGroupName)) {
                         continue;
                     }
                 }
@@ -338,9 +372,7 @@ public class TestPlanRunner implements Runnable {
                     for (int j = i + 1; j < scriptSteps.size(); j++) {
                         TestStep testStep2 = scriptSteps.get(j);
                         String scriptGroupToTest = null;
-                        if (testStep2 instanceof RequestStep) {
-                            scriptGroupToTest = ((RequestStep) testStep2).getScriptGroupName();
-                        }
+                        scriptGroupToTest = scriptGroupNameOf(testStep2);
 
                         if (!groupNameToSkip.equals(scriptGroupToTest)) {
                             i = j - 1; // the loop's i++ makes step j the next one run

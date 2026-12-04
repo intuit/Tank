@@ -13,6 +13,7 @@ package com.intuit.tank.transform.scriptGenerator;
  * #L%
  */
 
+import java.io.StringReader;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
@@ -22,9 +23,12 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.intuit.tank.harness.data.HDScriptUseCase;
 import com.intuit.tank.harness.data.HDWorkload;
 import com.intuit.tank.harness.data.Header;
 import com.intuit.tank.harness.data.ResponseData;
+import com.intuit.tank.harness.data.TestStep;
+import com.intuit.tank.harness.data.WebSocketStep;
 import com.intuit.tank.project.BaseJob;
 import com.intuit.tank.project.JobConfiguration;
 import com.intuit.tank.project.Project;
@@ -33,6 +37,7 @@ import com.intuit.tank.project.Script;
 import com.intuit.tank.project.ScriptStep;
 import com.intuit.tank.project.Workload;
 import com.intuit.tank.script.RequestDataType;
+import com.intuit.tank.script.ScriptConstants;
 
 /**
  * The class <code>ConverterUtilTest</code> contains tests for the class
@@ -125,6 +130,102 @@ public class ConverterUtilTest {
 
         assertTrue(harnessXml.contains("condition=\"==Any\""));
         assertTrue(harnessXml.contains("<value>input-required||completed</value>"));
+    }
+
+    private static ScriptStep webSocketStep(int index, String action, RequestData... extra) {
+        Set<RequestData> data = new HashSet<>();
+        data.add(new RequestData(ScriptConstants.WS_ACTION, action, "ws"));
+        data.add(new RequestData(ScriptConstants.WS_CONNECTION, "chat", "ws"));
+        data.addAll(List.of(extra));
+        return ScriptStep.builder().type(ScriptConstants.WEBSOCKET).name("ws").stepIndex(index).data(data).build();
+    }
+
+    private static List<TestStep> stepsOf(HDWorkload workload) {
+        return workload.getPlans().get(0).getGroup().get(0).getGroupSteps().get(0).getUseCase().stream()
+                .filter(java.util.Objects::nonNull)
+                .map(HDScriptUseCase::getScriptSteps)
+                .flatMap(List::stream)
+                .toList();
+    }
+
+    @Test
+    public void webSocketStepsConvertAndSurviveTheHarnessXml() throws Exception {
+        ScriptStep connect = webSocketStep(1, ScriptConstants.WS_ACTION_CONNECT,
+                new RequestData(ScriptConstants.WS_TIMEOUT, "5000", "ws"));
+        connect.setProtocol("wss");
+        connect.setHostname("example.com:8443");
+        connect.setSimplePath("/socket");
+        connect.setLoggingKey("ws connect");
+        ScriptStep send = webSocketStep(2, ScriptConstants.WS_ACTION_SEND);
+        send.setPayload("{\"op\":\"hello\"}");
+        ScriptStep expect = webSocketStep(3, ScriptConstants.WS_ACTION_EXPECT,
+                new RequestData(ScriptConstants.WS_MATCH, "welcome", "ws"));
+        expect.setResponseData(new HashSet<>(Set.of(
+                new RequestData("id", "=sessionId", RequestDataType.bodyAssignment.name()),
+                new RequestData("status", "==ok", RequestDataType.bodyValidation.name()))));
+        ScriptStep close = webSocketStep(4, ScriptConstants.WS_ACTION_CLOSE,
+                new RequestData(ScriptConstants.WS_CLOSE_CODE, "1000", "ws"));
+
+        Script script = new Script();
+        script.setName("ws");
+        script.setSteps(new LinkedList<>());
+        List.of(connect, send, expect, close).forEach(script::addStep);
+
+        String xml = ConverterUtil.getWorkloadXML(ConverterUtil.convertScriptToHdWorkload(script));
+        HDWorkload parsed = (HDWorkload) ConverterUtil.JAXB_CONTEXT.createUnmarshaller()
+                .unmarshal(new StringReader(xml));
+
+        List<TestStep> steps = stepsOf(parsed);
+        assertEquals(4, steps.size());
+        WebSocketStep parsedConnect = (WebSocketStep) steps.get(0);
+        assertEquals(ScriptConstants.WS_ACTION_CONNECT, parsedConnect.getAction());
+        assertEquals("chat", parsedConnect.getConnection());
+        assertEquals("5000", parsedConnect.getTimeout());
+        assertEquals("wss", parsedConnect.getRequest().getProtocol());
+        assertEquals("example.com", parsedConnect.getRequest().getHost());
+        assertEquals("8443", parsedConnect.getRequest().getPort());
+        assertEquals("/socket", parsedConnect.getRequest().getPath());
+        assertEquals("ws connect", parsedConnect.getRequest().getLoggingKey());
+
+        assertEquals("{\"op\":\"hello\"}", ((WebSocketStep) steps.get(1)).getRequest().getPayload());
+
+        WebSocketStep parsedExpect = (WebSocketStep) steps.get(2);
+        assertEquals("welcome", parsedExpect.getMatch());
+        assertEquals(1, parsedExpect.getResponse().getAssignment().getBodyVariable().size());
+        assertEquals(1, parsedExpect.getResponse().getValidation().getBodyValidation().size());
+
+        assertEquals("1000", ((WebSocketStep) steps.get(3)).getCloseCode());
+    }
+
+    @Test
+    public void disabledWebSocketExpectStepsAreLeftOutOfTheHarness() {
+        ScriptStep connect = webSocketStep(1, ScriptConstants.WS_ACTION_CONNECT);
+        connect.setProtocol("ws");
+        connect.setHostname("example.com");
+        ScriptStep disabled = webSocketStep(2, ScriptConstants.WS_ACTION_EXPECT,
+                new RequestData(ScriptConstants.WS_ENABLED, "false", "ws"));
+        Script script = new Script();
+        script.setName("ws");
+        script.setSteps(new LinkedList<>());
+        script.addStep(connect);
+        script.addStep(disabled);
+
+        List<TestStep> steps = stepsOf(ConverterUtil.convertScriptToHdWorkload(script));
+
+        assertEquals(1, steps.size());
+        assertEquals(ScriptConstants.WS_ACTION_CONNECT, ((WebSocketStep) steps.get(0)).getAction());
+    }
+
+    @Test
+    public void unknownStepTypeIsNamedInTheError() {
+        Script script = new Script();
+        script.setName("bad");
+        script.setSteps(new LinkedList<>());
+        script.addStep(ScriptStep.builder().type("carrier-pigeon").stepIndex(7).build());
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> ConverterUtil.convertScriptToHdWorkload(script));
+        assertTrue(e.getMessage().contains("carrier-pigeon"));
     }
 
     /**

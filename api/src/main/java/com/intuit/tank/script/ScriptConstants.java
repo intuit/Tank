@@ -46,6 +46,7 @@ public class ScriptConstants {
     public static final String THINK_TIME = "thinkTime";
     public static final String LOGIC = "logic";
     public static final String TIMER = "timer";
+    public static final String WEBSOCKET = "websocket";
     public static final String AGGREGATE = "AGGREGATE";
     public static final String MULTI_PART_TYPE = "multipart";
     public static final String JSON_TYPE = "json";
@@ -72,5 +73,28 @@ public class ScriptConstants {
     public static final String COOKIE_NAME = "cookie-name";
     public static final String COOKIE_DOMAIN = "cookie-domain";
     public static final String COOKIE_PATH = "cookie-path";
+
+    // WebSocket step data keys. A websocket step does one action on a named connection.
+    public static final String WS_ACTION = "ws-action";
+    /** Name of the connection the step acts on, so a script can hold several sockets open. */
+    public static final String WS_CONNECTION = "ws-connection";
+    /** Milliseconds to wait: for the handshake (connect) or for a matching message (expect). */
+    public static final String WS_TIMEOUT = "ws-timeout";
+    /** "true" when a send step's payload is base64 for a binary message. */
+    public static final String WS_BINARY = "ws-binary";
+    /** Optional text an expected message must contain; empty takes the next message. */
+    public static final String WS_MATCH = "ws-match";
+    /** "false" keeps an expect step in the script but leaves it out of the test. */
+    public static final String WS_ENABLED = "ws-enabled";
+    public static final String WS_CLOSE_CODE = "ws-close-code";
+
+    public static final String WS_ACTION_CONNECT = "connect";
+    public static final String WS_ACTION_SEND = "send";
+    public static final String WS_ACTION_EXPECT = "expect";
+    public static final String WS_ACTION_CLOSE = "close";
+
+    public static final String WS_DEFAULT_CONNECTION = "ws1";
+    public static final String WS_PROTOCOL = "ws";
+    public static final String WSS_PROTOCOL = "wss";
 
 }

@@ -82,6 +82,12 @@ public class DefaultHttpRequestHandler implements HttpRequestHandler {
         client.get().disconnect();
     }
 
+    @Override
+    public UpgradedConnection upgrade(StreamingRequest request, StreamingResponse response) throws IOException {
+        java.net.Socket server = client.get().upgrade();
+        return new UpgradedConnection(server.getInputStream(), server.getOutputStream());
+    }
+
     /*
      * (non-Javadoc)
      * 

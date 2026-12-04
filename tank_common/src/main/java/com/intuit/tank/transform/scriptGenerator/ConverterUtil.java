@@ -26,6 +26,7 @@ import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.Marshaller;
 
 import com.intuit.tank.tracing.Tracing;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.apache.http.HttpHeaders;
 import org.apache.logging.log4j.LogManager;
@@ -53,6 +54,7 @@ import com.intuit.tank.harness.data.ThinkTimeStep;
 import com.intuit.tank.harness.data.TimerStep;
 import com.intuit.tank.harness.data.ValidationData;
 import com.intuit.tank.harness.data.VariableStep;
+import com.intuit.tank.harness.data.WebSocketStep;
 import com.intuit.tank.http.AuthScheme;
 import com.intuit.tank.project.BaseJob;
 import com.intuit.tank.project.RequestData;
@@ -182,6 +184,10 @@ public class ConverterUtil {
         String currentGroup = null;
         HDScriptUseCase useCase = null;
         for (ScriptStep scriptStep : scriptSteps) {
+            if (isDisabledWebSocketStep(scriptStep)) {
+                // kept in the script for the user to switch on, but not part of the test
+                continue;
+            }
 
             String group = scriptStep.getScriptGroupName();
             if (group == null || group.length() == 0) {
@@ -221,9 +227,78 @@ public class ConverterUtil {
             testStep = convertClearStep(scriptStep);
         } else if (ScriptConstants.TIMER.equals(scriptStep.getType())) {
             testStep = convertTimerStep(scriptStep);
+        } else if (ScriptConstants.WEBSOCKET.equals(scriptStep.getType())) {
+            testStep = convertWebSocketStep(scriptStep);
+        } else {
+            throw new IllegalArgumentException("Unknown script step type '" + scriptStep.getType()
+                    + "' at step " + scriptStep.getStepIndex());
         }
         testStep.setStepIndex(stepIndex);
         return testStep;
+    }
+
+    /**
+     * A WebSocket expect step recorded from server traffic is imported switched off: it stays in the script so the
+     * user can enable it, and is left out of the test until they do.
+     */
+    static boolean isDisabledWebSocketStep(ScriptStep scriptStep) {
+        return ScriptConstants.WEBSOCKET.equals(scriptStep.getType())
+                && "false".equalsIgnoreCase(getDataValue(scriptStep, ScriptConstants.WS_ENABLED));
+    }
+
+    private static String getDataValue(ScriptStep scriptStep, String key) {
+        return scriptStep.getData().stream()
+                .filter(requestData -> key.equals(requestData.getKey()))
+                .map(RequestData::getValue)
+                .findFirst().orElse(null);
+    }
+
+    private static TestStep convertWebSocketStep(ScriptStep scriptStep) {
+        WebSocketStep ws = new WebSocketStep();
+        ws.setName(scriptStep.getName() + " (" + scriptStep.getStepIndex() + ")");
+        ws.setScriptGroupName(scriptStep.getScriptGroupName());
+        ws.setComments(scriptStep.getComments());
+        ws.setOnFail(scriptStep.getOnFail());
+
+        String action = getDataValue(scriptStep, ScriptConstants.WS_ACTION);
+        if (StringUtils.isBlank(action)) {
+            throw new IllegalArgumentException("WebSocket step " + scriptStep.getStepIndex() + " has no "
+                    + ScriptConstants.WS_ACTION);
+        }
+        ws.setAction(action);
+        String connection = getDataValue(scriptStep, ScriptConstants.WS_CONNECTION);
+        ws.setConnection(StringUtils.isBlank(connection) ? ScriptConstants.WS_DEFAULT_CONNECTION : connection);
+        ws.setTimeout(getDataValue(scriptStep, ScriptConstants.WS_TIMEOUT));
+        ws.setMatch(getDataValue(scriptStep, ScriptConstants.WS_MATCH));
+        ws.setBinary(Boolean.parseBoolean(getDataValue(scriptStep, ScriptConstants.WS_BINARY)));
+        ws.setCloseCode(getDataValue(scriptStep, ScriptConstants.WS_CLOSE_CODE));
+
+        HDRequest hdRequest = new HDRequest();
+        hdRequest.setLoggingKey(scriptStep.getLoggingKey());
+        hdRequest.setLabel(scriptStep.getLabel());
+        hdRequest.setPayload(scriptStep.getPayload());
+        if (ScriptConstants.WS_ACTION_CONNECT.equals(action)) {
+            hdRequest.setProtocol(scriptStep.getProtocol());
+            hdRequest.setPath(scriptStep.getSimplePath());
+            if (scriptStep.getHostname() != null) {
+                hdRequest.setHost(extractHost(scriptStep.getHostname()));
+                hdRequest.setPort(extractPort(scriptStep.getHostname()));
+            }
+            hdRequest.setQueryString(getPostData(scriptStep.getQueryStrings()));
+            hdRequest.setRequestHeaders(
+                    getRequestHeaders(scriptStep.getRequestheaders(), scriptStep.getRequestCookies()));
+        }
+
+        // a message has a body only, so only body rules apply
+        HDResponse hdResponse = new HDResponse(scriptStep.getRespFormat());
+        hdResponse.getAssignment().getBodyVariable()
+                .addAll(getAssignments(RequestDataType.bodyAssignment, scriptStep.getResponseData()));
+        hdResponse.getValidation().getBodyValidation()
+                .addAll(getValidations(RequestDataType.bodyValidation, scriptStep.getResponseData()));
+
+        ws.setRequest(hdRequest);
+        ws.setResponse(hdResponse);
+        return ws;
     }
 
     private static TestStep convertSleepStep(ScriptStep scriptStep) {

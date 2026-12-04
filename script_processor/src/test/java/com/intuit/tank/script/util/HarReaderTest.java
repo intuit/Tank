@@ -17,11 +17,12 @@ import com.intuit.tank.conversation.Header;
 import com.intuit.tank.conversation.Transaction;
 import com.intuit.tank.project.RequestData;
 import com.intuit.tank.project.ScriptStep;
+import com.intuit.tank.script.ScriptConstants;
 import com.intuit.tank.vm.exception.WatsParseException;
 
 class HarReaderTest {
 
-    /** Entries are out of start order on purpose; the websocket, data: and failed entries must be dropped */
+    /** Entries are out of start order on purpose; the data: and failed entries must be dropped */
     private static final String HAR = """
             {"log": {"version": "1.2", "creator": {"name": "WebInspector", "version": "537.36"},
               "pages": [{"id": "page_1", "title": "Home"}],
@@ -89,11 +90,131 @@ class HarReaderTest {
     void dropsEntriesThatAreNotHttpOrHaveNoResponseAndSortsByStart() {
         List<Transaction> transactions = new HarReader().toTransactions(new StringReader(HAR));
 
-        assertEquals(4, transactions.size());
+        assertEquals(5, transactions.size());
         assertEquals("GET /index.html HTTP/1.1", transactions.get(0).getRequest().getFirstLine());
         assertEquals("POST /login HTTP/1.1", transactions.get(1).getRequest().getFirstLine());
         assertEquals("POST /api/cart?src=web&debug HTTP/2.0", transactions.get(2).getRequest().getFirstLine());
         assertEquals("GET /logo.png HTTP/2.0", transactions.get(3).getRequest().getFirstLine());
+        // the WebSocket handshake is kept, marked as opening a connection
+        assertEquals("GET /socket HTTP/1.1", transactions.get(4).getRequest().getFirstLine());
+        assertEquals("har-1", transactions.get(4).getConnectionId());
+        assertNull(transactions.get(3).getConnectionId());
+    }
+
+    /** A chat page: the socket opens, the page calls an API while it is open, and frames go both ways. */
+    private static final String WEBSOCKET_HAR = """
+            {"log": {"entries": [
+              {"startedDateTime": "2026-11-24T10:00:00.000Z",
+               "request": {"method": "GET", "url": "wss://chat.example.com:8443/socket?room=7", "httpVersion": "HTTP/1.1",
+                 "headers": [{"name": "Upgrade", "value": "websocket"},
+                             {"name": "Connection", "value": "Upgrade"},
+                             {"name": "Sec-WebSocket-Key", "value": "dGhlIHNhbXBsZSBub25jZQ=="},
+                             {"name": "Sec-WebSocket-Version", "value": "13"},
+                             {"name": "Sec-WebSocket-Extensions", "value": "permessage-deflate"},
+                             {"name": "Sec-WebSocket-Protocol", "value": "chat.v2"},
+                             {"name": "Origin", "value": "https://chat.example.com"},
+                             {"name": "Cookie", "value": "sid=abc"}]},
+               "response": {"status": 101, "statusText": "Switching Protocols", "httpVersion": "HTTP/1.1",
+                 "headers": [{"name": "Upgrade", "value": "websocket"}], "content": {}},
+               "_webSocketMessages": [
+                 {"type": "send", "time": 1795514400.100, "opcode": 1, "data": "{\\"op\\":\\"join\\"}"},
+                 {"type": "receive", "time": 1795514400.150, "opcode": 1, "data": "{\\"op\\":\\"joined\\",\\"id\\":5}"},
+                 {"type": "send", "time": 1795514402.600, "opcode": 2, "data": "AAEC"},
+                 {"type": "receive", "time": 1795514402.700, "opcode": 2, "data": "/w=="},
+                 {"type": "send", "time": 1795514402.750, "opcode": 1, "data": "bye"}]},
+              {"startedDateTime": "2026-11-24T10:00:01.000Z",
+               "request": {"method": "GET", "url": "https://chat.example.com/api/rooms", "httpVersion": "h2",
+                 "headers": []},
+               "response": {"status": 200, "statusText": "OK", "httpVersion": "h2", "headers": [],
+                 "content": {"mimeType": "application/json", "text": "[]"}}}
+            ]}}
+            """;
+
+    private static String action(ScriptStep step) {
+        return value(step.getData(), ScriptConstants.WS_ACTION);
+    }
+
+    @Test
+    void aWebSocketEntryBecomesConnectSendExpectAndCloseSteps() {
+        // 2026-11-24T10:00:00Z is 1795514400 in epoch seconds, so the frames fall around the API call
+        List<ScriptStep> steps = new HarReader().read(WEBSOCKET_HAR);
+
+        assertEquals(List.of("websocket", "websocket", "websocket", "request", "sleep", "websocket", "websocket",
+                "websocket", "websocket"), steps.stream().map(ScriptStep::getType).toList());
+        for (int i = 0; i < steps.size(); i++) {
+            assertEquals(i + 1, steps.get(i).getStepIndex());
+        }
+
+        ScriptStep connect = steps.get(0);
+        assertEquals(ScriptConstants.WS_ACTION_CONNECT, action(connect));
+        assertEquals("ws1", value(connect.getData(), ScriptConstants.WS_CONNECTION));
+        assertEquals("wss", connect.getProtocol());
+        assertEquals("chat.example.com:8443", connect.getHostname());
+        assertEquals("/socket", connect.getSimplePath());
+        assertEquals("7", value(connect.getQueryStrings(), "room"));
+        assertEquals("abc", value(connect.getRequestCookies(), "sid"));
+        // the subprotocol and origin matter to the server; the per-connection handshake headers do not
+        assertEquals("chat.v2", value(connect.getRequestheaders(), "Sec-WebSocket-Protocol"));
+        assertEquals("https://chat.example.com", value(connect.getRequestheaders(), "Origin"));
+        assertNull(value(connect.getRequestheaders(), "Sec-WebSocket-Key"));
+        assertNull(value(connect.getRequestheaders(), "Sec-WebSocket-Extensions"));
+        assertNull(value(connect.getRequestheaders(), "Upgrade"));
+
+        ScriptStep join = steps.get(1);
+        assertEquals(ScriptConstants.WS_ACTION_SEND, action(join));
+        assertEquals("{\"op\":\"join\"}", join.getPayload());
+        assertEquals("json", join.getReqFormat());
+
+        ScriptStep joined = steps.get(2);
+        assertEquals(ScriptConstants.WS_ACTION_EXPECT, action(joined));
+        assertEquals("{\"op\":\"joined\",\"id\":5}", joined.getResponse());
+        assertEquals("json", joined.getRespFormat());
+        // server messages are imported switched off
+        assertEquals("false", value(joined.getData(), ScriptConstants.WS_ENABLED));
+
+        // the API call the page made while the socket was open sits where it happened
+        assertEquals("/api/rooms", steps.get(3).getSimplePath());
+
+        // the client waited 2.5 s before its next message
+        assertEquals("2500", value(steps.get(4).getData(), ScriptConstants.TIME));
+
+        ScriptStep binarySend = steps.get(5);
+        assertEquals("AAEC", binarySend.getPayload());
+        assertEquals("true", value(binarySend.getData(), ScriptConstants.WS_BINARY));
+
+        ScriptStep binaryExpect = steps.get(6);
+        assertEquals(ScriptConstants.WS_ACTION_EXPECT, action(binaryExpect));
+        assertEquals("/w==", binaryExpect.getResponse());
+
+        // 150 ms after the binary send: too short a pause to keep
+        assertEquals("bye", steps.get(7).getPayload());
+
+        // the recording ended with the socket open
+        assertEquals(ScriptConstants.WS_ACTION_CLOSE, action(steps.get(8)));
+    }
+
+    @Test
+    void aWebSocketEntryWithoutSavedFramesStillConnectsAndCloses() {
+        List<ScriptStep> steps = new HarReader().read(HAR);
+
+        assertEquals(6, steps.size());
+        assertEquals(ScriptConstants.WS_ACTION_CONNECT, action(steps.get(4)));
+        assertEquals("wss", steps.get(4).getProtocol());
+        assertEquals(ScriptConstants.WS_ACTION_CLOSE, action(steps.get(5)));
+    }
+
+    @Test
+    void aRefusedWebSocketHandshakeIsDropped() {
+        String har = """
+                {"log": {"entries": [
+                  {"request": {"method": "GET", "url": "https://a.example.com/", "headers": []},
+                   "response": {"status": 200, "headers": [], "content": {}}},
+                  {"request": {"method": "GET", "url": "wss://a.example.com/socket", "headers": []},
+                   "response": {"status": 403, "headers": [], "content": {}}}
+                ]}}
+                """;
+
+        assertEquals(1, new HarReader().read(har).size());
     }
 
     @Test
@@ -140,7 +261,7 @@ class HarReaderTest {
     void stepsMatchWhatTheProxyRecordingWouldGive() {
         List<ScriptStep> steps = new HarReader().read(HAR);
 
-        assertEquals(4, steps.size());
+        assertEquals(4, steps.stream().filter(step -> "request".equals(step.getType())).count());
         ScriptStep cart = steps.get(2);
         assertEquals(3, cart.getStepIndex());
         assertEquals("POST", cart.getMethod());

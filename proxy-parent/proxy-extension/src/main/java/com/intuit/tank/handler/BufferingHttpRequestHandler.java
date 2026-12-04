@@ -63,6 +63,7 @@ import com.intuit.tank.conversation.Protocol;
 import com.intuit.tank.conversation.Request;
 import com.intuit.tank.conversation.Response;
 import com.intuit.tank.conversation.Transaction;
+import com.intuit.tank.conversation.WebSocketMessage;
 import com.intuit.tank.entity.Application;
 
 public class BufferingHttpRequestHandler implements HttpRequestHandler {
@@ -77,6 +78,12 @@ public class BufferingHttpRequestHandler implements HttpRequestHandler {
     private BufferedMessageInterceptor interceptor;
 
     private Application application;
+
+    /**
+     * The id of the WebSocket connection this thread's request has just opened and recorded, waiting for
+     * {@link #upgrade} to pick it up. The handler is shared by all connections; each runs on its own thread.
+     */
+    private final ThreadLocal<String> recordedUpgrade = new ThreadLocal<String>();
 
     public BufferingHttpRequestHandler(final HttpRequestHandler next,
             BufferedMessageInterceptor interceptor, Application application) {
@@ -252,6 +259,11 @@ public class BufferingHttpRequestHandler implements HttpRequestHandler {
             return get100Continue();
         }
 
+        recordedUpgrade.remove();
+        if (isWebSocketUpgrade(request)) {
+            // without this the two ends may agree to compress messages, and the recording could not read them
+            request.deleteHeader("Sec-WebSocket-Extensions");
+        }
         BufferedRequest brq = handleRequest(request);
         isContinue = false;
 
@@ -265,10 +277,98 @@ public class BufferingHttpRequestHandler implements HttpRequestHandler {
             }
         }
         response = next.handleRequest(source, request, isContinue);
-        if (brq != null) {
+        if (isSwitchingToWebSocket(response)) {
+            // the connection now carries WebSocket frames; there is no response body to wait for
+            if (brq != null) {
+                recordHandshake(brq, response);
+            }
+        } else if (brq != null) {
             handleResponse(brq, response);
         }
         return response;
+    }
+
+    private static boolean isWebSocketUpgrade(RequestHeader request) throws MessageFormatException {
+        String upgrade = request.getHeader("Upgrade");
+        return upgrade != null && upgrade.trim().equalsIgnoreCase("websocket");
+    }
+
+    private static boolean isSwitchingToWebSocket(StreamingResponse response) throws MessageFormatException {
+        String upgrade = response.getHeader("Upgrade");
+        return "101".equals(response.getStatus()) && upgrade != null
+                && upgrade.trim().equalsIgnoreCase("websocket");
+    }
+
+    /**
+     * Records the upgrade request and its 101 response as a transaction that opens a WebSocket connection. The
+     * connection's messages are recorded only if this transaction was (it may be filtered out, or recording paused).
+     */
+    private void recordHandshake(BufferedRequest request, StreamingResponse streamingResponse)
+            throws MessageFormatException {
+        Transaction transaction = storeRequest(request);
+        String connectionId = java.util.UUID.randomUUID().toString();
+        transaction.setConnectionId(connectionId);
+
+        Response response = new Response();
+        response.setFirstLine(streamingResponse.getStartLine());
+        for (NamedValue namedValue : streamingResponse.getHeaders()) {
+            response.getHeaders().add(new Header(namedValue.getName(), namedValue.getValue()));
+        }
+        try {
+            if (application.setResponseForCurrentTransaction(transaction, response)) {
+                recordedUpgrade.set(connectionId);
+            }
+        } catch (JAXBException e) {
+            e.printStackTrace();
+        }
+    }
+
+    /**
+     * Passes the upgraded connection on, watched in both directions so the messages are recorded.
+     */
+    @Override
+    public UpgradedConnection upgrade(StreamingRequest request, StreamingResponse response) throws IOException {
+        final String connectionId = recordedUpgrade.get();
+        recordedUpgrade.remove();
+        UpgradedConnection server = next.upgrade(request, response);
+        if (server == null || connectionId == null) {
+            return server;
+        }
+        int limit = max > 0 ? max : Integer.MAX_VALUE;
+        WebSocketFrameTap fromClient = new WebSocketFrameTap(
+                recorder(connectionId, WebSocketMessage.Direction.client), limit);
+        WebSocketFrameTap fromServer = new WebSocketFrameTap(
+                recorder(connectionId, WebSocketMessage.Direction.server), limit);
+        return new UpgradedConnection(fromServer.watch(server.fromServer()), fromClient.watch(server.toServer()));
+    }
+
+    private WebSocketFrameTap.Listener recorder(final String connectionId,
+            final WebSocketMessage.Direction direction) {
+        return new WebSocketFrameTap.Listener() {
+            @Override
+            public void onMessage(boolean binary, byte[] payload) {
+                record(new WebSocketMessage(connectionId, direction,
+                        binary ? WebSocketMessage.Type.binary : WebSocketMessage.Type.text, payload,
+                        System.currentTimeMillis()));
+            }
+
+            @Override
+            public void onClose(Integer statusCode) {
+                WebSocketMessage close = new WebSocketMessage(connectionId, direction, WebSocketMessage.Type.close,
+                        null, System.currentTimeMillis());
+                close.setCloseCode(statusCode);
+                record(close);
+            }
+
+            private void record(WebSocketMessage message) {
+                try {
+                    application.webSocketMessageRecorded(message);
+                } catch (JAXBException | RuntimeException e) {
+                    // recording must never break the connection being recorded
+                    e.printStackTrace();
+                }
+            }
+        };
     }
 
     private boolean isExpectContinue(final RequestHeader request)

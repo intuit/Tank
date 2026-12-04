@@ -164,9 +164,17 @@ Keep `auto_generated_ca.p12` private: anyone who has it can intercept HTTPS traf
 1. Set your browser's HTTP and HTTPS proxy to `localhost` and the proxy port (8888 by default).
 2. Optionally open `File > Settings` to change the port, the output file and the request and body inclusion and exclusion rules. The settings dialog can save and open them as XML files.
 3. Click `Start Recording` (also in the `Session` menu). `Pause Recording` and `Stop Recording` are next to it. The first time, trust the new certificate authority (see above) before you browse to HTTPS sites.
-4. Exercise the application in the browser. Each transaction appears in the table; use the filter box to search them and `Delete Selected` to drop ones you don't want.
+4. Exercise the application in the browser. Each transaction appears in the table; use the filter box to search them and `Delete Selected` to drop ones you don't want. A WebSocket connection appears as one row, for its handshake, and the `WS Messages` column counts the messages recorded on it; deleting or filtering out that row drops its messages too.
 5. Click `Stop Recording`, then `Save` (`File` menu). `File > Open Recording...` reopens a saved recording, and `Session > Hosts...` lists the hosts that were recorded.
 6. Upload the saved XML to Tank as a new script.
+
+### Recording WebSockets
+The proxy records WebSocket connections along with the HTTP traffic: the handshake, each text or binary message in either direction, and the close. Uploaded to Tank they become [WebSocket steps](key-concepts/scripts.md#websocket-steps).
+
+- While recording, the proxy removes the `Sec-WebSocket-Extensions` header from the handshake, so the browser and server don't compress messages and the recording can read them. The application behaves the same, with larger messages on the wire. If a server compresses anyway, the connection still works but its messages are not recorded.
+- Pings and pongs are passed through and not recorded.
+- A message larger than 4 MB is passed through and not recorded.
+- The inclusion and exclusion rules apply to the handshake. If they exclude it, the connection's messages are not recorded either.
 
 ## API Test Harness
 `apiharness-1.0-all.jar` is the harness the agents run. Locally it runs a harness XML file (which you can download with `GET /v2/projects/download/{projectId}` or `GET /v2/scripts/harness/download/{scriptId}`) from the command line, which helps when you debug a script:

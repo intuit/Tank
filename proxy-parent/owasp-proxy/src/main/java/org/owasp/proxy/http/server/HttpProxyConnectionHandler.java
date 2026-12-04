@@ -352,6 +352,21 @@ public class HttpProxyConnectionHandler implements ConnectionHandler,
                     }
                 }
 
+                if (isWebSocketUpgrade(request, response)) {
+                    HttpRequestHandler.UpgradedConnection server = requestHandler.upgrade(request, response);
+                    if (server != null) {
+                        // the 101 has no body to copy: what follows is WebSocket frames in both directions
+                        try {
+                            out.write(response.getHeader());
+                            out.flush();
+                        } catch (IOException ioe) { // client gone
+                            return;
+                        }
+                        relay(socket, in, out, server);
+                        return;
+                    }
+                }
+
                 if (!writeResponse(request, response, out))
                     return;
 
@@ -395,6 +410,76 @@ public class HttpProxyConnectionHandler implements ConnectionHandler,
             }
         }
 
+    }
+
+    private static boolean isWebSocketUpgrade(RequestHeader request, StreamingResponse response)
+            throws MessageFormatException {
+        String upgrade = response.getHeader("Upgrade");
+        return "101".equals(response.getStatus()) && upgrade != null
+                && upgrade.trim().equalsIgnoreCase("websocket");
+    }
+
+    /**
+     * Copies bytes between the client and the server until one of them closes its end, then closes the other. The
+     * calling thread carries client to server; a second thread carries server to client.
+     */
+    private void relay(final Socket client, InputStream fromClient, final OutputStream toClient,
+            final HttpRequestHandler.UpgradedConnection server) {
+        try {
+            client.setSoTimeout(0); // an idle WebSocket is not a dead one
+        } catch (IOException ioe) {
+            logger.fine("Could not clear the client read timeout: " + ioe.getMessage());
+        }
+        Thread serverToClient = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    pump(server.fromServer(), toClient);
+                } finally {
+                    // the server is done: closing the client socket ends the client-to-server copy too
+                    closeQuietly(client);
+                }
+            }
+        }, "WebSocket relay from " + client.getRemoteSocketAddress());
+        serverToClient.setDaemon(true);
+        serverToClient.start();
+        try {
+            pump(fromClient, server.toServer());
+        } finally {
+            // the client is done: dropping the server connection ends the server-to-client copy too
+            try {
+                requestHandler.dispose();
+            } catch (IOException ioe) {
+                logger.fine("Error closing the server connection: " + ioe.getMessage());
+            }
+            closeQuietly(client);
+            try {
+                serverToClient.join(5000);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void pump(InputStream from, OutputStream to) {
+        byte[] buff = new byte[8192];
+        int got;
+        try {
+            while ((got = from.read(buff)) > -1) {
+                to.write(buff, 0, got);
+                to.flush();
+            }
+        } catch (IOException ioe) {
+            // one side went away; the caller closes the other
+            logger.fine("WebSocket relay ended: " + ioe.getMessage());
+        }
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // already closed
+        }
     }
 
     private boolean writeResponse(RequestHeader request,

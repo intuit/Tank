@@ -58,6 +58,11 @@ public class LoggingHttpRequestHandler implements HttpRequestHandler {
         next.dispose();
     }
 
+    @Override
+    public UpgradedConnection upgrade(StreamingRequest request, StreamingResponse response) throws IOException {
+        return next.upgrade(request, response);
+    }
+
     /*
      * (non-Javadoc)
      * 
