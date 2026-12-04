@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileReader;
+import java.math.BigInteger;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
 import java.net.ServerSocket;
@@ -19,9 +21,15 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.util.ArrayList;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.cert.CertificateFactory;
+import java.security.cert.X509Certificate;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -29,10 +37,13 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
 import javax.security.auth.x500.X500Principal;
 
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
+import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.eclipse.jetty.websocket.api.Callback;
 import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.server.WebSocketUpgradeHandler;
@@ -54,7 +65,9 @@ import org.owasp.proxy.http.server.HttpRequestHandler;
 import org.owasp.proxy.socks.SocksConnectionHandler;
 import org.owasp.proxy.ssl.AutoGeneratingContextSelector;
 import org.owasp.proxy.ssl.SSLConnectionHandler;
+import org.owasp.proxy.util.BouncyCastleCertificateUtils;
 
+import com.intuit.tank.conversation.Protocol;
 import com.intuit.tank.conversation.Transaction;
 import com.intuit.tank.conversation.WebSocketMessage;
 import com.intuit.tank.conversation.WebSocketMessage.Direction;
@@ -73,12 +86,15 @@ import com.intuit.tank.util.WebConversationJaxbParseXML;
 public class WebSocketRecordingTest {
 
     private static final long TIMEOUT_SECONDS = 10;
+    private static final String KEY_PASSWORD = "test-only";
 
     @TempDir
     Path tempDir;
 
     private Server server;
     private int serverPort;
+    private int secureServerPort;
+    private AutoGeneratingContextSelector proxyCertificates;
     private Proxy proxy;
     private int proxyPort;
     private Application application;
@@ -108,6 +124,22 @@ public class WebSocketRecordingTest {
         }
     }
 
+    private static KeyStore selfSignedKeyStore() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair pair = generator.generateKeyPair();
+        X500Principal name = new X500Principal("cn=localhost,o=Tank Test Server");
+        Date now = new Date();
+        X509Certificate certificate = BouncyCastleCertificateUtils.sign(name, pair.getPublic(), name,
+                pair.getPublic(), pair.getPrivate(), now, new Date(now.getTime() + TimeUnit.DAYS.toMillis(1)),
+                BigInteger.ONE);
+        KeyStore keyStore = KeyStore.getInstance("PKCS12");
+        keyStore.load(null, null);
+        keyStore.setKeyEntry("server", pair.getPrivate(), KEY_PASSWORD.toCharArray(),
+                new X509Certificate[] { certificate });
+        return keyStore;
+    }
+
     private static int freePort() throws Exception {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort();
@@ -123,12 +155,20 @@ public class WebSocketRecordingTest {
         ServerConnector connector = new ServerConnector(server);
         connector.setPort(0);
         server.addConnector(connector);
+        // a TLS port as well, with a self-signed certificate
+        SslContextFactory.Server tls = new SslContextFactory.Server();
+        tls.setKeyStore(selfSignedKeyStore());
+        tls.setKeyStorePassword(KEY_PASSWORD);
+        ServerConnector secureConnector = new ServerConnector(server, tls);
+        secureConnector.setPort(0);
+        server.addConnector(secureConnector);
         server.setHandler(WebSocketUpgradeHandler.from(server, container -> {
             container.setMaxBinaryMessageSize(1024 * 1024);
             container.addMapping("/echo", (upgradeRequest, upgradeResponse, callback) -> new EchoEndpoint());
         }));
         server.start();
         serverPort = connector.getLocalPort();
+        secureServerPort = secureConnector.getLocalPort();
 
         recording = tempDir.resolve("recording.xml").toFile();
         ProxyConfiguration config = mock(ProxyConfiguration.class);
@@ -168,8 +208,8 @@ public class WebSocketRecordingTest {
         };
         HttpRequestHandler rh = new BufferingHttpRequestHandler(drh, bmi, 4 * 1024 * 1024, application);
         HttpProxyConnectionHandler hpch = new HttpProxyConnectionHandler(rh);
-        TargetedConnectionHandler tch = new SSLConnectionHandler(
-                new AutoGeneratingContextSelector(new X500Principal("cn=Test CA,o=Tank")), true, hpch);
+        proxyCertificates = new AutoGeneratingContextSelector(new X500Principal("cn=Test CA,o=Tank"));
+        TargetedConnectionHandler tch = new SSLConnectionHandler(proxyCertificates, true, hpch);
         tch = new LoopAvoidingTargetedConnectionHandler(sg, tch);
         hpch.setConnectHandler(tch);
         application.startSession(new TransactionRecordedListener() {
@@ -246,29 +286,35 @@ public class WebSocketRecordingTest {
                 .filter(m -> m.getDirection() == direction).collect(Collectors.toList());
     }
 
-    @Test
-    public void aWebSocketConversationWorksThroughTheProxyAndIsRecorded() throws Exception {
-        HttpClient client = HttpClient.newBuilder()
-                .proxy(ProxySelector.of(new InetSocketAddress("localhost", proxyPort))).build();
+    private static byte[] largeBinary() {
+        byte[] bytes = new byte[70_000];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (byte) i;
+        }
+        return bytes;
+    }
 
-        // an ordinary request first: the proxy must still handle plain HTTP on its normal path
-        HttpResponse<String> plain = client.send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + serverPort + "/plain")).build(),
-                HttpResponse.BodyHandlers.ofString());
-        assertEquals(404, plain.statusCode());
+    private static List<Transaction> transactions(List<Object> entries) {
+        return entries.stream().filter(Transaction.class::isInstance).map(Transaction.class::cast)
+                .collect(Collectors.toList());
+    }
 
+    /**
+     * Sends a text message, a binary message and a close over a WebSocket to the echo endpoint, checking each answer,
+     * then stops the proxy.
+     *
+     * @return everything in the saved recording, in order
+     */
+    private List<Object> echoConversation(HttpClient client, URI uri) throws Exception {
         QueueingListener listener = new QueueingListener();
         WebSocket webSocket = client.newWebSocketBuilder()
-                .buildAsync(URI.create("ws://localhost:" + serverPort + "/echo"), listener)
+                .buildAsync(uri, listener)
                 .get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
 
         webSocket.sendText("hello", true).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         assertEquals("echo:hello", listener.received.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
 
-        byte[] bytes = new byte[70_000];
-        for (int i = 0; i < bytes.length; i++) {
-            bytes[i] = (byte) i;
-        }
+        byte[] bytes = largeBinary();
         webSocket.sendBinary(ByteBuffer.wrap(bytes), true).get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
         assertArrayEquals(bytes, (byte[]) listener.received.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
 
@@ -282,17 +328,13 @@ public class WebSocketRecordingTest {
         proxy = null;
         application.endSession();
 
-        List<Object> entries;
         try (FileReader reader = new FileReader(recording)) {
-            entries = new WebConversationJaxbParseXML().parseAll(reader);
+            return new WebConversationJaxbParseXML().parseAll(reader);
         }
-        List<Transaction> transactions = new ArrayList<>();
-        entries.stream().filter(Transaction.class::isInstance).forEach(e -> transactions.add((Transaction) e));
-        assertEquals(2, transactions.size());
-        assertNull(transactions.get(0).getConnectionId());
-        assertEquals(404, new HeaderParser(transactions.get(0).getResponse()).getStatusCode());
+    }
 
-        Transaction handshake = transactions.get(1);
+    private static void assertEchoConversationRecorded(List<Object> entries, Transaction handshake) {
+        byte[] bytes = largeBinary();
         assertNotNull(handshake.getConnectionId());
         assertEquals(101, new HeaderParser(handshake.getResponse()).getStatusCode());
         assertTrue(handshake.getRequest().getFirstLine().contains("/echo"));
@@ -316,5 +358,53 @@ public class WebSocketRecordingTest {
             assertEquals(handshake.getConnectionId(), message.getConnectionId());
             assertTrue(message.getTimestamp() > 0);
         }
+    }
+
+    @Test
+    public void aWebSocketConversationWorksThroughTheProxyAndIsRecorded() throws Exception {
+        HttpClient client = HttpClient.newBuilder()
+                .proxy(ProxySelector.of(new InetSocketAddress("localhost", proxyPort))).build();
+
+        // an ordinary request first: the proxy must still handle plain HTTP on its normal path
+        HttpResponse<String> plain = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + serverPort + "/plain")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(404, plain.statusCode());
+
+        List<Object> entries = echoConversation(client, URI.create("ws://localhost:" + serverPort + "/echo"));
+
+        List<Transaction> transactions = transactions(entries);
+        assertEquals(2, transactions.size());
+        assertNull(transactions.get(0).getConnectionId());
+        assertEquals(404, new HeaderParser(transactions.get(0).getResponse()).getStatusCode());
+        assertEquals(Protocol.http, transactions.get(1).getRequest().getProtocol());
+        assertEchoConversationRecorded(entries, transactions.get(1));
+    }
+
+    /** An HTTP client that trusts only the certificate authority the proxy signs its certificates with. */
+    private HttpClient clientTrustingTheProxy() throws Exception {
+        KeyStore trusted = KeyStore.getInstance(KeyStore.getDefaultType());
+        trusted.load(null, null);
+        trusted.setCertificateEntry("proxy-ca", CertificateFactory.getInstance("X.509").generateCertificate(
+                new ByteArrayInputStream(proxyCertificates.getCACert().getBytes(StandardCharsets.US_ASCII))));
+        TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trust.init(trusted);
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(null, trust.getTrustManagers(), null);
+        return HttpClient.newBuilder().sslContext(context)
+                .proxy(ProxySelector.of(new InetSocketAddress("localhost", proxyPort))).build();
+    }
+
+    @Test
+    public void aSecureWebSocketConversationWorksThroughTheProxyAndIsRecorded() throws Exception {
+        // the client tunnels with CONNECT; the proxy answers the TLS handshake itself and opens its own to the server
+        List<Object> entries = echoConversation(clientTrustingTheProxy(),
+                URI.create("wss://localhost:" + secureServerPort + "/echo"));
+
+        List<Transaction> transactions = transactions(entries);
+        assertEquals(1, transactions.size());
+        // https on the handshake is what makes the imported connect step wss
+        assertEquals(Protocol.https, transactions.get(0).getRequest().getProtocol());
+        assertEchoConversationRecorded(entries, transactions.get(0));
     }
 }
