@@ -23,6 +23,8 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 
+import javax.script.ScriptEngine;
+
 import jakarta.enterprise.context.ConversationScoped;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
@@ -183,10 +185,14 @@ public class LogicStepEditor implements Serializable {
             String scriptToRun = new LogicScriptUtil().buildScript(script);
             logMap("Variables", vars.getVariableValues(), outputLogger);
             outputLogger.logLine(DASHES + " script " + DASHES);
-            ScriptIOBean ioBean = new ScriptRunner().runScript(name, scriptToRun,
-                    JsEngineFactory.createJsEngine(), inputs, outputLogger);
-            logMap("Outputs", ioBean.getOutputs(), outputLogger);
-            logMap("Variables", vars.getVariableValues(), outputLogger);
+            ScriptEngine engine = JsEngineFactory.createJsEngine();
+            try {
+                ScriptIOBean ioBean = new ScriptRunner().runScript(name, scriptToRun, engine, inputs, outputLogger);
+                logMap("Outputs", ioBean.getOutputs(), outputLogger);
+                logMap("Variables", vars.getVariableValues(), outputLogger);
+            } finally {
+                JsEngineFactory.close(engine);
+            }
         } catch (Exception e) {
             outputLogger.logLine("\nException thrown: " + e);
         }

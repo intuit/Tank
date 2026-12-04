@@ -23,7 +23,9 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 
+import javax.script.ScriptEngine;
 import javax.script.ScriptException;
+import com.intuit.tank.tools.script.JsEngineFactory;
 
 import com.intuit.tank.tracing.Tracing;
 import org.apache.commons.lang3.StringUtils;
@@ -113,14 +115,17 @@ public class ScriptFilterUtil {
                 logger.info("Running external Script: " + externalScript);
                 if (externalScript != null) {
                     Tracing.inSpan("Apply.ExternalFilter." + externalScript.getName(), () -> {
+                        ScriptEngine engine = externalScript.getEngine();
                         try {
                             runner.runScript(externalScript.getName(), externalScript.getScript(),
-                                    externalScript.getEngine(),
+                                    engine,
                                     map,
                                     outputLogger);
                         } catch (ScriptException e) {
                             logger.error("Error Running Script: " + e);
                             throw new RuntimeException(e);
+                        } finally {
+                            JsEngineFactory.close(engine);
                         }
                     });
                 }

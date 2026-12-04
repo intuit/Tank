@@ -34,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import javax.script.ScriptEngine;
 import javax.script.ScriptException;
 import javax.swing.*;
 import javax.swing.event.ChangeEvent;
@@ -502,8 +503,12 @@ public class ScriptFilterRunner extends JFrame {
             try {
                 Map<String, Object> inputs = new HashMap<String, Object>();
                 inputs.put("script", tankScript);
-                runner.runScript(text,
-                        ((ConfiguredLanguage) languageSelector.getSelectedItem()).getEngine(), inputs, output);
+                ScriptEngine engine = ((ConfiguredLanguage) languageSelector.getSelectedItem()).getEngine();
+                try {
+                    runner.runScript(text, engine, inputs, output);
+                } finally {
+                    JsEngineFactory.close(engine);
+                }
 
             } catch (ScriptException e) {
                 output.append("Error executing script:\n");

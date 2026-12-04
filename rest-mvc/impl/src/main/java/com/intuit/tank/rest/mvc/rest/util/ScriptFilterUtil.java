@@ -26,7 +26,9 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import javax.script.ScriptEngine;
 import javax.script.ScriptException;
+import com.intuit.tank.tools.script.JsEngineFactory;
 import java.util.*;
 
 public class ScriptFilterUtil {
@@ -92,14 +94,17 @@ public class ScriptFilterUtil {
                 logger.info("Running external Script: " + externalScript);
                 if (externalScript != null) {
                     Tracing.inSpan("Apply.ExternalFilter." + externalScript.getName(), () -> {
+                        ScriptEngine engine = externalScript.getEngine();
                         try {
                             runner.runScript(externalScript.getName(), externalScript.getScript(),
-                                    externalScript.getEngine(),
+                                    engine,
                                     map,
                                     outputLogger);
                         } catch (ScriptException e) {
                             logger.error("Error Running Script: " + e);
                             throw new RuntimeException(e);
+                        } finally {
+                            JsEngineFactory.close(engine);
                         }
                     });
                 }
