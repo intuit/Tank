@@ -6,6 +6,7 @@ import com.intuit.tank.reporting.api.TPSInfoContainer;
 import com.intuit.tank.runner.TestPlanRunner;
 import com.intuit.tank.vm.api.enumerated.AgentCommand;
 import com.intuit.tank.vm.api.enumerated.IncrementStrategy;
+import java.util.ConcurrentModificationException;
 import com.intuit.tank.vm.settings.TankConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -378,7 +379,7 @@ public class TestPlanStarterTest {
     }
 
     @Test
-    public void run_Linear_Propagates_Unexpected_Errors() {
+    public void run_Linear_Propagates_Unexpected_Errors_And_Marks_Done() {
         // Arrange
         when(_hdTestPlanMock.getUserPercentage()).thenReturn(100);
         linearWorkload(0);
@@ -388,7 +389,7 @@ public class TestPlanStarterTest {
         // Act + Assert
         IllegalStateException thrown = assertThrows(IllegalStateException.class, _sut::run);
         assertEquals("boom", thrown.getMessage());
-        assertFalse(_sut.isDone());
+        assertTrue(_sut.isDone(), "a failed starter reports done, or the harness waits on it forever");
     }
 
     @Test
@@ -490,7 +491,7 @@ public class TestPlanStarterTest {
     }
 
     @Test
-    public void run_Nonlinear_Propagates_Unexpected_Errors() {
+    public void run_Nonlinear_Propagates_Unexpected_Errors_And_Marks_Done() {
         // Arrange
         nonlinearWorkload(0, 0, 5);
         doThrow(new IllegalStateException("boom")).when(_harnessMock).checkSimulationTime();
@@ -499,7 +500,42 @@ public class TestPlanStarterTest {
         // Act + Assert
         IllegalStateException thrown = assertThrows(IllegalStateException.class, _sut::run);
         assertEquals("boom", thrown.getMessage());
-        assertFalse(_sut.isDone());
+        assertTrue(_sut.isDone(), "a failed starter reports done, or the harness waits on it forever");
+    }
+
+    @Test
+    public void run_Linear_Given_Metrics_Failure_Still_Marks_Done_So_The_Harness_Stops_Waiting() {
+        // Arrange: the TPS monitor fails the way it did when starters raced on it
+        when(_hdTestPlanMock.getUserPercentage()).thenReturn(100);
+        linearWorkload(1);
+        when(_tpsMonitorMock.getTPSInfo()).thenThrow(new ConcurrentModificationException());
+
+        // Act
+        try (MockedConstruction<TestPlanRunner> runners = mockRunners()) {
+            _sut = new TestPlanStarter(_httpClientMock, _hdTestPlanMock, 3, _tankHttpClientClassStub, _threadGroupNameStub, _agentRunData);
+            sendMetricsOnNextCheck(_sut);
+            assertThrows(ConcurrentModificationException.class, _sut::run);
+        }
+
+        // Assert: APITestHarness waits on isDone() of every starter, so a failed one must report done
+        assertTrue(_sut.isDone());
+    }
+
+    @Test
+    public void run_Nonlinear_Given_Metrics_Failure_Still_Marks_Done_So_The_Harness_Stops_Waiting() {
+        // Arrange
+        nonlinearWorkload(1, 0, 1000);
+        when(_tpsMonitorMock.getTPSInfo()).thenThrow(new ConcurrentModificationException());
+
+        // Act
+        try (MockedConstruction<TestPlanRunner> runners = mockRunners()) {
+            _sut = new TestPlanStarter(_httpClientMock, _hdTestPlanMock, 3, _tankHttpClientClassStub, _threadGroupNameStub, _agentRunData);
+            sendMetricsOnNextCheck(_sut);
+            assertThrows(ConcurrentModificationException.class, _sut::run);
+        }
+
+        // Assert
+        assertTrue(_sut.isDone());
     }
 
     private void linearWorkload(int numStartUsers) {
