@@ -52,9 +52,12 @@ public class TPSMonitor {
     }
 
     /**
+     * Synchronized because every test plan's starter thread and the status monitor call it, and each call appends to
+     * {@code infoList}. The container gets a copy, since it keeps the list it is given and is read on other threads.
+     *
      * @return the tpsMap
      */
-    public TPSInfoContainer getTPSInfo() {
+    public synchronized TPSInfoContainer getTPSInfo() {
         if (isEnabled()) {
             long now = TimeUtil.normalizeToPeriod(period, new Date()).getTime();
             long min = now;
@@ -81,12 +84,12 @@ public class TPSMonitor {
                 }
             }
             if (max == 0) { // no data yet
-                return new TPSInfoContainer(new Date(min), new Date(min), period, infoList);
+                return new TPSInfoContainer(new Date(min), new Date(min), period, new ArrayList<>(infoList));
             } else {
                 if (minDate == null) {
                     minDate = new Date(min);
                 }
-                return new TPSInfoContainer(minDate, new Date(max), period, infoList);
+                return new TPSInfoContainer(minDate, new Date(max), period, new ArrayList<>(infoList));
             }
         }
         return null;

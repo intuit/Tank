@@ -63,7 +63,8 @@ public class TestPlanStarter implements Runnable {
     private int totalTps = 0;
     private final long rampDelay;
     private double currentRampRate;
-    private boolean done = false;
+    // read by the harness thread that waits for every starter, written by the starter thread
+    private volatile boolean done = false;
 
     public TestPlanStarter(Object httpClient, HDTestPlan plan, int numThreads, String tankHttpClientClass, String threadGroupName, AgentRunData agentRunData) {
         super();
@@ -157,6 +158,9 @@ public class TestPlanStarter implements Runnable {
             } catch (final Throwable t) {
                 LOG.error(LogUtil.getLogMessage("Linear - TestPlanStarter Error:" + t.getMessage()), t);
                 throwUnchecked(t);
+            } finally {
+                // the harness waits for every starter to be done; one that failed must not leave it waiting forever
+                done = true;
             }
         } else { // Nonlinear Workload
             try {
@@ -255,6 +259,9 @@ public class TestPlanStarter implements Runnable {
             } catch (final Throwable t) {
                 LOG.error(LogUtil.getLogMessage("Nonlinear - TestPlanStarter Error:" + t.getMessage()), t);
                 throwUnchecked(t);
+            } finally {
+                // the harness waits for every starter to be done; one that failed must not leave it waiting forever
+                done = true;
             }
         }
     }
