@@ -136,4 +136,15 @@ public class XMLResponseTest {
         //    java.lang.NoClassDefFoundError: Could not initialize class com.intuit.tank.http.xml.XMLResponse
         assertNotNull(result);
     }
+
+    @Test
+    public void testReleaseParsedDataKeepsTheBodyAndValuesAreStillReadable() {
+        XMLResponse fixture = new XMLResponse("<root><a>first</a></root>");
+        assertEquals("first", fixture.getValue("/root/a"));
+
+        fixture.releaseParsedData();
+
+        assertEquals("<root><a>first</a></root>", fixture.getBody());
+        assertEquals("first", fixture.getValue("/root/a"));
+    }
 }

@@ -174,6 +174,9 @@ public abstract class BaseResponse {
         this.response = body;
     }
 
+    public void releaseParsedData() {
+    }
+
     public long getProxyResponseTime() {
         return this.proxyResponseTime;
     }

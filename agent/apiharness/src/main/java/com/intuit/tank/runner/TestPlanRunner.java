@@ -328,6 +328,9 @@ public class TestPlanRunner implements Runnable {
             }
             previousRequest = tsc.getRequest();
             previousResponse = tsc.getResponse();
+            if (previousResponse != null) {
+                previousResponse.releaseParsedData();
+            }
 
             if (validation.equals(TankConstants.HTTP_CASE_FAIL)) {
                 FailableStep rs = (FailableStep) tsc.getTestStep();
