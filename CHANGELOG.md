@@ -1,3 +1,15 @@
+# 5.2.0 (Tue Dec 08 2026)
+
+#### 🚀 Enhancement
+
+- feat: record and replay WebSocket sessions [#592](https://github.com/intuit/Tank/pull/592) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.1.4 (Tue Dec 08 2026)
 
 #### 🐛 Bug Fix
