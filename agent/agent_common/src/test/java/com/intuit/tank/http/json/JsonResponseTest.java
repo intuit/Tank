@@ -142,4 +142,15 @@ public class JsonResponseTest {
         field.setAccessible(true);
         return field.get(response);
     }
+
+    @Test
+    public void testResponseSizeCountsTheRawBytesEvenThoughNewlinesAreStripped() {
+        byte[] raw = "{\r\n  \"a\": \"b\"\r\n}\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        JsonResponse fixture = new JsonResponse();
+        fixture.setResponseBody(raw);
+
+        assertEquals(raw.length, fixture.getResponseSize());
+        assertEquals("{  \"a\": \"b\"}", fixture.getBody());
+        assertEquals("b", fixture.getValue("/a"));
+    }
 }

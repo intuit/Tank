@@ -41,7 +41,6 @@ public class BaseResponseTest {
         fixture.cookies = new HashMap<>();
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.headers = new HashMap<>();
         fixture.responseLogMsg = "";
@@ -68,7 +67,6 @@ public class BaseResponseTest {
         fixture.cookies = new HashMap<>();
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.headers = new HashMap<>();
         fixture.responseLogMsg = "";
@@ -109,7 +107,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.headers = new HashMap<String, String>();
         fixture.responseLogMsg = "";
@@ -140,7 +137,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
 
@@ -171,7 +167,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
         String header = "test";
@@ -194,7 +189,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
 
@@ -226,7 +220,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
 
@@ -248,7 +241,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
 
@@ -289,7 +281,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
 
@@ -311,7 +302,7 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = null;
-        fixture.responseByteArray = new byte[] {};
+        fixture.responseSize = 0;
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
 
@@ -333,7 +324,6 @@ public class BaseResponseTest {
         fixture.responseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
 
@@ -446,7 +436,6 @@ public class BaseResponseTest {
         fixture.proxyResponseTime = 1L;
         fixture.httpCode = 1;
         fixture.response = "";
-        fixture.responseByteArray = new byte[] {};
         fixture.rspMessage = "";
         fixture.responseLogMsg = "";
         assertEquals("RESPONSE HTTP CODE: 1\n" +
@@ -475,4 +464,24 @@ public class BaseResponseTest {
                 "RESPONSE BODY: testResponse\n", fixture.getLogMsg());
     }
 
+
+    @Test
+    public void testResponseSizeIsTheWireLengthAndTheBytesAreNotKept() {
+        MockResponse fixture = new MockResponse();
+        byte[] body = "h\u00e9llo wörld".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        fixture.setResponseBody(body);
+
+        assertEquals(body.length, fixture.getResponseSize());
+        assertEquals("h\u00e9llo wörld", fixture.getBody());
+        assertArrayEquals(body, fixture.getResponseBytes());
+        assertNotSame(body, fixture.getResponseBytes());
+    }
+
+    @Test
+    public void testResponseSizeFallsBackToTheBodyLengthThenMinusOne() {
+        MockResponse fixture = new MockResponse();
+        assertEquals(-1, fixture.getResponseSize());
+        fixture.setResponseBody("abc");
+        assertEquals(3, fixture.getResponseSize());
+    }
 }

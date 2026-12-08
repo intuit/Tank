@@ -233,7 +233,7 @@ public class RequestRunner implements Runner {
             if (resp != null) {
                 builder.withResponseTime((int) resp.getResponseTime());
                 builder.withStatusCode(resp.getHttpCode());
-                builder.withResponseSize(resp.getResponseBytes() != null ? resp.getResponseBytes().length : 0);
+                builder.withResponseSize(Math.max(0, resp.getResponseSize()));
             }
             if (!result.equalsIgnoreCase(TankConstants.HTTP_CASE_PASS)) {
                 builder.withError(true);
