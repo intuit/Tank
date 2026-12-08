@@ -87,14 +87,22 @@ public class DatabaseResultsReporter implements ResultsReporter {
      */
     @Override
     public void sendTimingResults(String jobId, String instanceId, List<TankResult> results, boolean async) {
-        String tableName = getTimingTableName(db, jobId);
-        if (results.size() != 0 && tableName != null) {
-            final List<TankResult> list;
-            synchronized (results) {
-                list = new ArrayList<TankResult>(results);
-                results.clear();
+        // This runs on the user threads that make the requests, so a failure to report is logged and goes no
+        // further: it must not turn into an error on the request that happened to trigger the send.
+        try {
+            String tableName = getTimingTableName(db, jobId);
+            if (results.size() != 0 && tableName != null) {
+                final List<TankResult> list;
+                synchronized (results) {
+                    list = new ArrayList<TankResult>(results);
+                    results.clear();
+                }
+                // the datasource made in the constructor: creating one per send builds new AWS clients each time,
+                // and the metadata lookups that needs fail when many threads send at once
+                db.addTimingResults(tableName, list, async);
             }
-            DataBaseFactory.getDatabase().addTimingResults(tableName, list, async);
+        } catch (Exception e) {
+            LOG.error("Error sending timing results for job " + jobId + ": " + e.getMessage(), e);
         }
 
     }
