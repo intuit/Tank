@@ -709,6 +709,15 @@
     </span>
 </a>
 </li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#recording-websockets">
+<span class="md-ellipsis">
+      
+        Recording WebSockets
+      
+    </span>
+</a>
+</li>
 </ul>
 </nav>
 </li>
@@ -925,6 +934,15 @@
 <span class="md-ellipsis">
       
         Recording a session
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#recording-websockets">
+<span class="md-ellipsis">
+      
+        Recording WebSockets
       
     </span>
 </a>
@@ -1231,10 +1249,18 @@
 <li>Set your browser's HTTP and HTTPS proxy to <code>localhost</code> and the proxy port (8888 by default).</li>
 <li>Optionally open <code>File &gt; Settings</code> to change the port, the output file and the request and body inclusion and exclusion rules. The settings dialog can save and open them as XML files.</li>
 <li>Click <code>Start Recording</code> (also in the <code>Session</code> menu). <code>Pause Recording</code> and <code>Stop Recording</code> are next to it. The first time, trust the new certificate authority (see above) before you browse to HTTPS sites.</li>
-<li>Exercise the application in the browser. Each transaction appears in the table; use the filter box to search them and <code>Delete Selected</code> to drop ones you don't want.</li>
+<li>Exercise the application in the browser. Each transaction appears in the table; use the filter box to search them and <code>Delete Selected</code> to drop ones you don't want. A WebSocket connection appears as one row, for its handshake, and the <code>WS Messages</code> column counts the messages recorded on it; deleting or filtering out that row drops its messages too.</li>
 <li>Click <code>Stop Recording</code>, then <code>Save</code> (<code>File</code> menu). <code>File &gt; Open Recording...</code> reopens a saved recording, and <code>Session &gt; Hosts...</code> lists the hosts that were recorded.</li>
 <li>Upload the saved XML to Tank as a new script.</li>
 </ol>
+<h3 id="recording-websockets">Recording WebSockets</h3>
+<p>The proxy records WebSocket connections along with the HTTP traffic: the handshake, each text or binary message in either direction, and the close. Uploaded to Tank they become <a href="../key-concepts/scripts/#websocket-steps">WebSocket steps</a>.</p>
+<ul>
+<li>While recording, the proxy removes the <code>Sec-WebSocket-Extensions</code> header from the handshake, so the browser and server don't compress messages and the recording can read them. The application behaves the same, with larger messages on the wire. If a server compresses anyway, the connection still works but its messages are not recorded.</li>
+<li>Pings and pongs are passed through and not recorded.</li>
+<li>A message larger than 4 MB is passed through and not recorded.</li>
+<li>The inclusion and exclusion rules apply to the handshake. If they exclude it, the connection's messages are not recorded either.</li>
+</ul>
 <h2 id="api-test-harness">API Test Harness</h2>
 <p><code>apiharness-1.0-all.jar</code> is the harness the agents run. Locally it runs a harness XML file (which you can download with <code>GET /v2/projects/download/{projectId}</code> or <code>GET /v2/scripts/harness/download/{scriptId}</code>) from the command line, which helps when you debug a script:</p>
 <div class="highlight"><pre><span></span><code><a href="#__codelineno-6-1" id="__codelineno-6-1" name="__codelineno-6-1"></a>java<span class="w"> </span>-jar<span class="w"> </span>apiharness-1.0-all.jar<span class="w"> </span>-tp<span class="o">=</span>&lt;<span class="nb">test</span><span class="w"> </span>plan<span class="w"> </span>file&gt;<span class="w"> </span><span class="o">[</span>options<span class="o">]</span>

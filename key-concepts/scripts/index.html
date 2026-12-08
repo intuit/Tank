@@ -505,6 +505,28 @@
 </nav>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#websocket-steps">
+<span class="md-ellipsis">
+      
+        WebSocket steps
+      
+    </span>
+</a>
+<nav aria-label="WebSocket steps" class="md-nav">
+<ul class="md-nav__list">
+<li class="md-nav__item">
+<a class="md-nav__link" href="#recorded-websocket-sessions">
+<span class="md-ellipsis">
+      
+        Recorded WebSocket sessions
+      
+    </span>
+</a>
+</li>
+</ul>
+</nav>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#clear-session">
 <span class="md-ellipsis">
       
@@ -987,6 +1009,28 @@
 </nav>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#websocket-steps">
+<span class="md-ellipsis">
+      
+        WebSocket steps
+      
+    </span>
+</a>
+<nav aria-label="WebSocket steps" class="md-nav">
+<ul class="md-nav__list">
+<li class="md-nav__item">
+<a class="md-nav__link" href="#recorded-websocket-sessions">
+<span class="md-ellipsis">
+      
+        Recorded WebSocket sessions
+      
+    </span>
+</a>
+</li>
+</ul>
+</nav>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#clear-session">
 <span class="md-ellipsis">
       
@@ -1090,7 +1134,8 @@
 <div class="admonition note">
 <p class="admonition-title">What a HAR import keeps</p>
 <ul>
-<li>Only <code>http</code> and <code>https</code> requests that got a response. WebSocket, <code>data:</code> and <code>chrome-extension:</code> entries, and requests the browser blocked or cancelled, are skipped.</li>
+<li>Only <code>http</code> and <code>https</code> requests that got a response, and WebSocket connections the server accepted. <code>data:</code> and <code>chrome-extension:</code> entries, and requests the browser blocked or cancelled, are skipped.</li>
+<li>WebSocket messages only from Chrome and Edge, which save them in the HAR. They become <a href="#websocket-steps">WebSocket steps</a>. A HAR from another browser gives the connect and close steps without the messages.</li>
 <li>Response bodies only when they are text (HTML, JSON, XML, JavaScript and the like). Images and other binary bodies are dropped, which keeps the script small.</li>
 <li>Requests are ordered by when they started, as the browser recorded.</li>
 <li>HTTP/2 pseudo-headers such as <code>:authority</code> are not kept as headers; <code>Host</code> is set from them.</li>
@@ -1247,6 +1292,67 @@
 </tr>
 </tbody>
 </table>
+<h2 id="websocket-steps">WebSocket steps</h2>
+<p>A WebSocket step does one thing on a WebSocket connection. A session is a series of them, and other steps, such as requests and think times, can run in between while the socket stays open.</p>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>What it does</th>
+<th>Reported as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Connect</strong></td>
+<td>Opens the socket to a <code>ws</code> or <code>wss</code> address, sending the step's headers and the user's cookies with the handshake.</td>
+<td>The handshake time, with status <code>101</code>, or the status the server refused the upgrade with.</td>
+</tr>
+<tr>
+<td><strong>Send</strong></td>
+<td>Sends a text message, or a binary one given as base64.</td>
+<td>The time to write the message, with status <code>200</code>.</td>
+</tr>
+<tr>
+<td><strong>Expect</strong></td>
+<td>Waits for a message from the server, then applies the step's validations and assignments to it.</td>
+<td>The time waited, with status <code>200</code>, or <code>408</code> if no message arrived within the timeout.</td>
+</tr>
+<tr>
+<td><strong>Close</strong></td>
+<td>Closes the socket.</td>
+<td>The time for the close handshake, with status <code>200</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>A step that fails because its connection is missing or broken is reported with status <code>-1</code>. As with requests, a step's timing appears in the results only if it has a <strong>Logging key</strong>.</p>
+<p>Each step names its <strong>Connection</strong> (<code>ws1</code> by default). Steps with the same name act on the same socket, so a script can hold several sockets open at once. Connecting again under a name that is already open drops the earlier socket. Sockets still open when a user finishes or restarts are closed.</p>
+<p>For an <strong>Expect</strong> step:</p>
+<ul>
+<li><strong>Message contains</strong> waits for the next message that contains the text. Messages that don't match stay queued for later Expect steps, so a server that sends extra messages, or sends them in a different order, doesn't fail the step. Leave it empty to take the next message.</li>
+<li><strong>Timeout</strong> is how long to wait, in milliseconds (30000 when empty).</li>
+<li>Validations and assignments use the <strong>Body</strong> location, with JSON paths or XPath as for a request. Set the <strong>Response format</strong> to match the messages.</li>
+</ul>
+<p>Host, path, headers, messages and timeouts can use variables, functions and expressions, as in a request.</p>
+<h3 id="recorded-websocket-sessions">Recorded WebSocket sessions</h3>
+<p>A session recorded with the Tank Proxy, or saved in a Chrome or Edge HAR, is imported as:</p>
+<ul>
+<li>a <strong>Connect</strong> step for the handshake;</li>
+<li>a <strong>Send</strong> step for each message the browser sent, with a <strong>Sleep time</strong> step before it when the browser paused for a quarter of a second or more;</li>
+<li>an <strong>Expect</strong> step for each message the server sent, <strong>disabled</strong>;</li>
+<li>a <strong>Close</strong> step where the socket closed, or at the end of the recording.</li>
+</ul>
+<p>A disabled Expect step stays in the script, showing what the server sent, but is not run. So a fresh recording replays by sending the browser's messages at the recorded pace, without waiting for the server. Open the Expect steps that matter and tick <strong>Enabled</strong> to make the script wait for those messages, check them, or take values from them. Recorded messages often carry values that change every session, so narrow <strong>Message contains</strong> to a part that stays the same.</p>
+<div class="admonition note">
+<p class="admonition-title">Limits</p>
+<ul>
+<li>WebSocket steps need the <strong>JDK HttpClient</strong>: choose it as the job's HTTP client. With an Apache HttpClient a Connect step fails and says so in the agent log.</li>
+<li>Cookies the server sets in its response to the WebSocket handshake are not stored. Cookies set by earlier requests are sent with the handshake.</li>
+<li>Pings and pongs are not recorded or scripted; the agent answers the server's pings itself.</li>
+<li>While a user never runs an Expect step, the agent keeps only the most recent 256 unread messages per socket.</li>
+<li>WebSocket steps are edited in the React UI. The classic UI lists them but has no editor for them.</li>
+</ul>
+</div>
 <h2 id="clear-session">Clear session</h2>
 <p>Clears the user's cookies and cache, as if the browser were closed and reopened.</p>
 <h2 id="logic">Logic</h2>
