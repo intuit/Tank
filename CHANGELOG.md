@@ -1,3 +1,15 @@
+# 5.2.1 (Tue Dec 08 2026)
+
+#### 🐛 Bug Fix
+
+- test: expect WebSocket steps from the HAR import integration tests [#598](https://github.com/intuit/Tank/pull/598) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.2.0 (Tue Dec 08 2026)
 
 #### 🚀 Enhancement
