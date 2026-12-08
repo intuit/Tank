@@ -1,3 +1,16 @@
+# 5.1.4 (Tue Dec 08 2026)
+
+#### 🐛 Bug Fix
+
+- fix: stop agents holding a parsed JSON tree and a second body copy per user [#597](https://github.com/intuit/Tank/pull/597) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+- fix: agent hang on starter failure, and AWS client churn in results reporting [#596](https://github.com/intuit/Tank/pull/596) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.1.3 (Fri Dec 04 2026)
 
 #### 🐛 Bug Fix
