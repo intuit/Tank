@@ -100,6 +100,27 @@ public class LogicRunnerTest {
     }
 
     @Test
+    public void testExecuteSetVariableAcceptsNumbersAndBooleans() {
+        Variables variables = new Variables();
+        variables.addVariable("ttty18", "13431");
+        LogicStep step = createStep("var minTime = parseInt(getVariable('ttty18')) - 2000;\n"
+                + "setVariable('minTime', minTime);\n"
+                + "setVariable('sleepTime', 10000);\n"
+                + "setVariable('ratio', 0.5);\n"
+                + "setVariable('whole', 2.0);\n"
+                + "setVariable('flag', true);\n"
+                + "setVariable('text', 'plain');");
+
+        assertEquals(TankConstants.HTTP_CASE_PASS, new LogicRunner(createContext(step, variables)).execute());
+        assertEquals("11431", variables.getVariable("minTime"));
+        assertEquals("10000", variables.getVariable("sleepTime"));
+        assertEquals("0.5", variables.getVariable("ratio"));
+        assertEquals("2", variables.getVariable("whole"));
+        assertEquals("true", variables.getVariable("flag"));
+        assertEquals("plain", variables.getVariable("text"));
+    }
+
+    @Test
     public void testExecutePassesRequestAndResponseToScript() {
         MockResponse response = new MockResponse();
         response.setHttpCode(503);

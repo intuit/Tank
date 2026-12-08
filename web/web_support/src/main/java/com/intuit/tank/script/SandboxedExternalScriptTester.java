@@ -9,6 +9,7 @@ package com.intuit.tank.script;
 
 import com.intuit.tank.rest.mvc.rest.services.scripts.ExternalScriptTester;
 import com.intuit.tank.script.models.ScriptTO;
+import com.intuit.tank.tools.script.JsEngineFactory;
 import com.intuit.tank.tools.script.ScriptRunner;
 import com.intuit.tank.tools.script.StringOutputLogger;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -110,7 +111,7 @@ public class SandboxedExternalScriptTester implements ExternalScriptTester {
 
     static GraalJSScriptEngine sandboxedEngine() {
         // reflection stays out of reach of the objects the script is given, as the class filter did
-        HostAccess hostAccess = HostAccess.newBuilder(HostAccess.ALL)
+        HostAccess hostAccess = JsEngineFactory.withNashornCoercions(HostAccess.newBuilder(HostAccess.ALL))
                 .denyAccess(Class.class)
                 .denyAccess(ClassLoader.class)
                 .denyAccess(Module.class)
