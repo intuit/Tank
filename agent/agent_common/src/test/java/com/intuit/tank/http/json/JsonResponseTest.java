@@ -15,6 +15,7 @@ package com.intuit.tank.http.json;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -112,5 +113,44 @@ public class JsonResponseTest {
         );
 
         keys.forEach(pair -> assertEquals(pair.getValue(), fixture.getValue(pair.getKey())));
+    }
+
+    @Test
+    public void testReleaseParsedDataDropsTheTreeAndValuesAreStillReadable() throws Exception {
+        JsonResponse fixture = new JsonResponse("{\"a\":{\"b\":\"first\"},\"c\":\"second\"}");
+        assertEquals("first", fixture.getValue("/a/b"));
+        assertNotNull(parsedTree(fixture));
+
+        fixture.releaseParsedData();
+
+        assertNull(parsedTree(fixture));
+        assertEquals("{\"a\":{\"b\":\"first\"},\"c\":\"second\"}", fixture.getBody());
+        assertEquals("first", fixture.getValue("/a/b"));
+        assertEquals("second", fixture.getValue("/c"));
+        assertNotNull(parsedTree(fixture));
+    }
+
+    @Test
+    public void testReleaseParsedDataBeforeAnyLookupIsHarmless() {
+        JsonResponse fixture = new JsonResponse("{\"a\":\"x\"}");
+        fixture.releaseParsedData();
+        assertEquals("x", fixture.getValue("/a"));
+    }
+
+    private static Object parsedTree(JsonResponse response) throws Exception {
+        java.lang.reflect.Field field = JsonResponse.class.getDeclaredField("jsonMap");
+        field.setAccessible(true);
+        return field.get(response);
+    }
+
+    @Test
+    public void testResponseSizeCountsTheRawBytesEvenThoughNewlinesAreStripped() {
+        byte[] raw = "{\r\n  \"a\": \"b\"\r\n}\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        JsonResponse fixture = new JsonResponse();
+        fixture.setResponseBody(raw);
+
+        assertEquals(raw.length, fixture.getResponseSize());
+        assertEquals("{  \"a\": \"b\"}", fixture.getBody());
+        assertEquals("b", fixture.getValue("/a"));
     }
 }

@@ -65,4 +65,9 @@ public class XMLResponse extends BaseResponse {
         return handler.GetElementText(key);
     }
 
+    @Override
+    public void releaseParsedData() {
+        this.handler = null;
+    }
+
 }

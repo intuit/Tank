@@ -13,6 +13,7 @@ package com.intuit.tank.http;
  * #L%
  */
 
+import java.nio.charset.Charset;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -36,7 +37,7 @@ public abstract class BaseResponse {
     protected HashMap<String, String> cookies = new HashMap<String, String>();
     protected String responseLogMsg;
 
-    protected byte[] responseByteArray;
+    protected int responseSize = -1;
 
     /**
      * 
@@ -174,6 +175,9 @@ public abstract class BaseResponse {
         this.response = body;
     }
 
+    public void releaseParsedData() {
+    }
+
     public long getProxyResponseTime() {
         return this.proxyResponseTime;
     }
@@ -187,7 +191,7 @@ public abstract class BaseResponse {
      * @param byteArray
      */
     public void setResponseBody(byte[] byteArray) {
-        this.responseByteArray = byteArray;
+        this.responseSize = byteArray.length;
         this.response = new String(byteArray);
     }
 
@@ -215,11 +219,11 @@ public abstract class BaseResponse {
      * @return String, the body of this response.
      */
     public byte[] getResponseBytes() {
-        return this.responseByteArray;
+        return this.response != null ? this.response.getBytes(Charset.defaultCharset()) : null;
     }
 
     public int getResponseSize() {
-        return this.responseByteArray != null ? this.responseByteArray.length : this.response != null ? this.response.length() : -1;
+        return this.responseSize >= 0 ? this.responseSize : this.response != null ? this.response.length() : -1;
     }
 
     /**

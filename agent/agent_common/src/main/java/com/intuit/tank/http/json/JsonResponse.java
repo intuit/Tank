@@ -53,7 +53,7 @@ public class JsonResponse extends BaseResponse {
 
     @Override
     public void setResponseBody(byte[] byteArray) {
-        this.responseByteArray = byteArray;
+        this.responseSize = byteArray.length;
         this.response = cleanString(new String(byteArray));
     }
 
@@ -81,6 +81,11 @@ public class JsonResponse extends BaseResponse {
         }
     }
     
+    @Override
+    public void releaseParsedData() {
+        this.jsonMap = null;
+    }
+
     private String cleanString(String input) {
         return input == null ? null :
                 input.strip()
