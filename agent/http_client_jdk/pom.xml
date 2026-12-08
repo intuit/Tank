@@ -41,6 +41,13 @@
       <artifactId>wiremock-jetty12</artifactId>
       <scope>test</scope>
     </dependency>
+
+    <!-- WireMock cannot stub WebSockets; the WebSocket tests run against an embedded Jetty server -->
+    <dependency>
+      <groupId>org.eclipse.jetty.websocket</groupId>
+      <artifactId>jetty-websocket-jetty-server</artifactId>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
 </project>

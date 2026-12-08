@@ -554,6 +554,23 @@ public class HttpClient {
         };
     }
 
+    /**
+     * Hands over the connection after the server answered <code>101 Switching Protocols</code>. The response header
+     * is read a byte at a time, so nothing the server sent after it has been consumed. Read timeouts are switched
+     * off, because an upgraded connection may sit idle for as long as both ends like.
+     *
+     * @return the socket to the server
+     * @throws IllegalStateException
+     *             if no response header has been read on this connection
+     */
+    public Socket upgrade() throws IOException {
+        if (socket == null || state != State.RESPONSE_HEADER_READ && state != State.RESPONSE_CONTENT_IN_PROGRESS) {
+            throw new IllegalStateException("Illegal state. Can't upgrade the connection when state is " + state);
+        }
+        socket.setSoTimeout(0);
+        return socket;
+    }
+
     public void disconnect() throws IOException {
         try {
             if (socket != null && !socket.isClosed()) {

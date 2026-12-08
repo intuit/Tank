@@ -17,6 +17,7 @@ package com.intuit.tank.proxy.table;
  */
 
 import com.intuit.tank.conversation.Transaction;
+import com.intuit.tank.conversation.WebSocketMessage;
 
 /**
  * TransactinRecordedListener
@@ -27,4 +28,11 @@ import com.intuit.tank.conversation.Transaction;
 public interface TransactionRecordedListener {
 
     public void transactionProcessed(Transaction t, boolean filtered);
+
+    /**
+     * A message was recorded on a WebSocket connection whose handshake was reported by
+     * {@link #transactionProcessed} with the same connection id.
+     */
+    default void webSocketMessageRecorded(WebSocketMessage message) {
+    }
 }

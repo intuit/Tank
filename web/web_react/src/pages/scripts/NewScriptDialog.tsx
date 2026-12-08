@@ -120,7 +120,8 @@ export function NewScriptDialog({ onHide }: { onHide: () => void }) {
             />
             <small className="field-help">
               The XML the Tank Proxy recorded, or a HAR saved from your browser's developer tools (.xml or .har, or gzipped .gz).
-              A HAR keeps its http and https requests that got a response, and its text response bodies.
+              A HAR keeps its http and https requests that got a response, its text response bodies, and its WebSocket
+              connections with the messages Chrome saved for them.
             </small>
 
             <h3 className="form-section">Filters to apply</h3>

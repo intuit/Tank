@@ -118,6 +118,24 @@ public abstract class BaseRequest {
     }
     
     /**
+     * Builds the URL for a WebSocket handshake and records it as this request's URL. The http/https protocols are
+     * accepted as ws/wss, since a recorded handshake is an HTTP request.
+     *
+     * @throws IllegalArgumentException
+     *             if the host, path or query do not form a valid URI
+     */
+    public java.net.URI buildWebSocketUri() {
+        boolean secure = "wss".equalsIgnoreCase(protocol) || "https".equalsIgnoreCase(protocol);
+        StringBuilder url = new StringBuilder(secure ? "wss" : "ws").append("://").append(host);
+        if (port != -1) {
+            url.append(':').append(port);
+        }
+        url.append(path).append(TankHttpUtil.getQueryString(urlVariables));
+        requestUrl = url.toString();
+        return java.net.URI.create(requestUrl);
+    }
+
+    /**
      * Execute the GET. Use this to base the response off of the content type
      */
     public void doGet(BaseResponse response) {

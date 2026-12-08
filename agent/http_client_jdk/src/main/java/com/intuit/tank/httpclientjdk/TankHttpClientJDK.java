@@ -23,12 +23,17 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -45,11 +50,13 @@ import com.intuit.tank.http.BaseResponse;
 import com.intuit.tank.http.TankCookie;
 import com.intuit.tank.http.TankHttpClient;
 import com.intuit.tank.http.TankHttpUtil;
+import com.intuit.tank.http.TankWebSocket;
+import com.intuit.tank.http.TankWebSocketClient;
 import com.intuit.tank.http.TankHttpUtil.PartHolder;
 import com.intuit.tank.logging.LogEventType;
 import com.intuit.tank.vm.settings.AgentConfig;
 
-public class TankHttpClientJDK implements TankHttpClient {
+public class TankHttpClientJDK implements TankHttpClient, TankWebSocketClient {
 
     private static final Logger LOG = LogManager.getLogger(TankHttpClientJDK.class);
 
@@ -304,6 +311,111 @@ public class TankHttpClientJDK implements TankHttpClient {
             proxyPort = newPort;
             httpclient = null;
         }
+    }
+
+    /**
+     * Headers the JDK sets itself for a WebSocket handshake and refuses to take from the caller. Sec-WebSocket-Protocol
+     * is passed through {@link WebSocket.Builder#subprotocols} instead.
+     */
+    private static final Set<String> WEBSOCKET_MANAGED_HEADERS = Set.of("connection", "upgrade", "host",
+            "content-length", "expect", "cookie", "sec-websocket-accept", "sec-websocket-extensions",
+            "sec-websocket-key", "sec-websocket-protocol", "sec-websocket-version");
+
+    /**
+     * Opens a WebSocket on this user's shared client, so it uses the same proxy as the user's HTTP requests. The
+     * user's cookies are sent with the handshake. The JDK does not expose the handshake response when the upgrade
+     * succeeds, so cookies the server sets on a successful handshake are not stored.
+     */
+    @Override
+    public TankWebSocket openWebSocket(BaseRequest request, long timeoutMs) {
+        if (request.getResponse() == null) {
+            request.setResponse(TankHttpUtil.newResponseObject(""));
+        }
+        final BaseResponse response = request.getResponse();
+        String url = null;
+        long startTime = System.currentTimeMillis();
+        request.setTimestamp(new Date(startTime));
+        JdkTankWebSocket socket = new JdkTankWebSocket();
+        try {
+            URI uri = request.buildWebSocketUri();
+            url = uri.toString();
+            WebSocket.Builder builder = client().newWebSocketBuilder().connectTimeout(Duration.ofMillis(timeoutMs));
+            Map<String, String> headers = request.getHeaderInformation();
+            headers.forEach((name, value) -> {
+                if (!WEBSOCKET_MANAGED_HEADERS.contains(name.toLowerCase())) {
+                    builder.header(name, value);
+                }
+            });
+            String[] subprotocols = headers.entrySet().stream()
+                    .filter(header -> "sec-websocket-protocol".equalsIgnoreCase(header.getKey()))
+                    .flatMap(header -> Arrays.stream(header.getValue().split(",")))
+                    .map(String::trim).filter(StringUtils::isNotEmpty)
+                    .toArray(String[]::new);
+            if (subprotocols.length > 0) {
+                builder.subprotocols(subprotocols[0], Arrays.copyOfRange(subprotocols, 1, subprotocols.length));
+            }
+            String cookieHeader = webSocketCookieHeader(uri, headers);
+            if (!cookieHeader.isEmpty()) {
+                builder.header("Cookie", cookieHeader);
+            }
+            request.logRequest(url, "", "WEBSOCKET", headers, List.of(), false);
+
+            WebSocket webSocket = builder.buildAsync(uri, socket).get(timeoutMs, TimeUnit.MILLISECONDS);
+            socket.attach(webSocket);
+            response.setHttpCode(101);
+            response.setHttpMessage("Switching Protocols");
+            if (StringUtils.isNotEmpty(webSocket.getSubprotocol())) {
+                response.setHeader("Sec-WebSocket-Protocol", webSocket.getSubprotocol());
+            }
+            return socket;
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof WebSocketHandshakeException refused) {
+                HttpResponse<?> refusal = refused.getResponse();
+                response.setHttpCode(refusal.statusCode());
+                response.setHttpMessage(refusal.version().name());
+                refusal.headers().map().forEach((name, values) -> {
+                    if (!name.equalsIgnoreCase(":status")) {
+                        response.setHeader(name, StringUtils.join(values, ','));
+                    }
+                });
+                LOG.warn(request.getLogUtil().getLogMessage("WebSocket handshake to " + url + " refused with status "
+                        + refusal.statusCode(), LogEventType.IO));
+            } else {
+                LOG.error(request.getLogUtil().getLogMessage("Could not open WebSocket to " + url + " |  error: "
+                        + e.getCause(), LogEventType.IO), e.getCause());
+            }
+        } catch (TimeoutException e) {
+            LOG.error(request.getLogUtil().getLogMessage("WebSocket handshake to " + url + " timed out after "
+                    + timeoutMs + " ms", LogEventType.IO));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException e) {
+            LOG.error(request.getLogUtil().getLogMessage("Could not open WebSocket to " + url + " |  error: " + e,
+                    LogEventType.IO), e);
+        } finally {
+            response.setResponseTime(System.currentTimeMillis() - startTime);
+        }
+        socket.abort();
+        return null;
+    }
+
+    /** The script's own Cookie header, if any, followed by this user's stored cookies for the handshake URL. */
+    private String webSocketCookieHeader(URI uri, Map<String, String> headers) {
+        List<String> cookies = new ArrayList<>();
+        headers.forEach((name, value) -> {
+            if ("cookie".equalsIgnoreCase(name) && StringUtils.isNotBlank(value)) {
+                cookies.add(value);
+            }
+        });
+        try {
+            // the cookie store matches on http/https, so look cookies up under the equivalent HTTP URL
+            URI httpUri = new URI("wss".equalsIgnoreCase(uri.getScheme()) ? "https" : "http", uri.getUserInfo(),
+                    uri.getHost(), uri.getPort(), uri.getPath(), uri.getQuery(), null);
+            cookies.addAll(cookieManager.get(httpUri, Map.of()).getOrDefault("Cookie", Collections.emptyList()));
+        } catch (IOException | URISyntaxException e) {
+            LOG.warn("Could not apply cookies to WebSocket handshake " + uri + ": " + e);
+        }
+        return String.join("; ", cookies);
     }
 
     private void sendRequest(BaseRequest request, @Nonnull HttpRequest method, String requestBody) {

@@ -16,6 +16,7 @@ import { copySteps, useCopiedSteps } from './clipboard';
 import { LogicDialog } from './LogicDialog';
 import { RequestDialog } from './RequestDialog';
 import { isSimpleType, StepDialog, type SimpleType } from './StepDialog';
+import { WebSocketDialog } from './WebSocketDialog';
 import {
   addTimerGroup,
   copiesOf,
@@ -45,9 +46,16 @@ const ROW_HEIGHT = 41;
 
 type Cell = (step: ScriptStep, position: number, open: (step: ScriptStep) => void) => ReactNode;
 
-/** Steps this editor can open: the simple types, requests, logic and timers */
+/** Step types with an editor of their own */
+type OwnEditor = 'request' | 'logic' | 'timer' | 'websocket';
+
+function hasOwnEditor(type: string | undefined): type is OwnEditor {
+  return type === 'request' || type === 'logic' || type === 'timer' || type === 'websocket';
+}
+
+/** Steps this editor can open: the simple types, requests, logic, timers and WebSocket steps */
 function isEditable(step: ScriptStep) {
-  return isSimpleType(step.type) || step.type === 'request' || step.type === 'logic' || step.type === 'timer';
+  return isSimpleType(step.type) || hasOwnEditor(step.type);
 }
 
 const check = (on: boolean) => (on ? <i className="pi pi-check" aria-label="Yes" /> : null);
@@ -111,7 +119,7 @@ export function StepTable({
   const [moving, setMoving] = useState(false);
   const fill = useFillHeight<ScriptStep[]>();
   /** The step being edited, or the type of one being added */
-  const [editing, setEditing] = useState<{ type: SimpleType | 'request' | 'logic' | 'timer'; step?: ScriptStep }>();
+  const [editing, setEditing] = useState<{ type: SimpleType | OwnEditor; step?: ScriptStep }>();
   const virtual = steps.length > VIRTUAL_SCROLL_FROM;
   const positions = new Map(steps.map((s, i) => [s.uuid, i + 1]));
   const selected = new Set(selection.map((s) => s.uuid ?? ''));
@@ -130,13 +138,14 @@ export function StepTable({
   const add = (added: ScriptStep[]) =>
     update((d) => void (d.steps = insertSteps(d.steps ?? [], added, insertIndex(d.steps ?? [], selected))));
   const open = (step: ScriptStep) => {
-    if (step.type === 'request' || step.type === 'logic' || step.type === 'timer' || isSimpleType(step.type)) {
+    if (hasOwnEditor(step.type) || isSimpleType(step.type)) {
       setEditing({ type: step.type, step });
     }
   };
   const addItems: MenuItem[] = [
     { label: STEP_TYPES.request, command: () => setEditing({ type: 'request' }) },
     { label: STEP_TYPES.logic, command: () => setEditing({ type: 'logic' }) },
+    { label: STEP_TYPES.websocket, command: () => setEditing({ type: 'websocket' }) },
     ...(['variable', 'thinkTime', 'sleep', 'cookie', 'authentication'] as SimpleType[]).map((type) => ({
       label: STEP_TYPES[type],
       command: () => setEditing({ type }),
@@ -313,7 +322,16 @@ export function StepTable({
           }}
         />
       )}
-      {editing && editing.type !== 'request' && editing.type !== 'logic' && editing.type !== 'timer' && (
+      {editing?.type === 'websocket' && (
+        <WebSocketDialog
+          groups={[...new Set(steps.map((s) => s.scriptGroupName?.trim()).filter((g): g is string => !!g))].sort()}
+          step={editing.step}
+          readOnly={readOnly}
+          onHide={() => setEditing(undefined)}
+          onSave={save}
+        />
+      )}
+      {editing && !hasOwnEditor(editing.type) && (
         <StepDialog type={editing.type} step={editing.step} readOnly={readOnly} onHide={() => setEditing(undefined)} onSave={save} />
       )}
       {moving && (

@@ -22,6 +22,8 @@
 package org.owasp.proxy.http.server;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 
 import org.owasp.proxy.http.MessageFormatException;
@@ -34,5 +36,45 @@ public interface HttpRequestHandler {
             throws IOException, MessageFormatException;
 
     void dispose() throws IOException;
+
+    /**
+     * The two byte streams of the connection to the server, once it has stopped speaking HTTP.
+     *
+     * @param fromServer
+     *            bytes the server sends
+     * @param toServer
+     *            where to write bytes for the server
+     */
+    final class UpgradedConnection {
+        private final InputStream fromServer;
+        private final OutputStream toServer;
+
+        public UpgradedConnection(InputStream fromServer, OutputStream toServer) {
+            this.fromServer = fromServer;
+            this.toServer = toServer;
+        }
+
+        public InputStream fromServer() {
+            return fromServer;
+        }
+
+        public OutputStream toServer() {
+            return toServer;
+        }
+    }
+
+    /**
+     * Called on the connection's thread straight after {@link #handleRequest} returned a
+     * <code>101 Switching Protocols</code> response to a WebSocket upgrade. From here on the connection carries
+     * WebSocket frames, not HTTP, so the proxy relays bytes both ways until either side closes.
+     * <p>
+     * A handler that sits in front of another one passes the call on, and may wrap the streams to watch the traffic.
+     *
+     * @return the streams of the server connection, or null if this handler cannot hand its connection over, in
+     *         which case the 101 response is treated like any other response
+     */
+    default UpgradedConnection upgrade(StreamingRequest request, StreamingResponse response) throws IOException {
+        return null;
+    }
 
 }

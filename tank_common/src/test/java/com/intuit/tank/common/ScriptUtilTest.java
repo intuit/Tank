@@ -203,4 +203,46 @@ public class ScriptUtilTest {
     public void testCalculateStepDuration_invalidLiteralIsZero() {
         assertEquals(0, ScriptUtil.calculateStepDuration(thinkTime("abc", "xyz"), new HashMap<>(), new TankConfig()));
     }
+
+    private static ScriptStep webSocket(String action, String... extra) {
+        ScriptStep step = new ScriptStep();
+        step.setType(com.intuit.tank.script.ScriptConstants.WEBSOCKET);
+        step.getData().add(new com.intuit.tank.project.RequestData("ws-action", action, "websocket"));
+        step.getData().add(new com.intuit.tank.project.RequestData("ws-connection", "chat", "websocket"));
+        for (int i = 0; i < extra.length; i += 2) {
+            step.getData().add(new com.intuit.tank.project.RequestData(extra[i], extra[i + 1], "websocket"));
+        }
+        return step;
+    }
+
+    @Test
+    public void webSocketStepsAreLabelledByActionAndConnection() {
+        ScriptStep connect = webSocket("connect");
+        connect.setProtocol("wss");
+        connect.setHostname("chat.example.com:8443");
+        connect.setSimplePath("/socket");
+        ScriptUtil.updateStepLabel(connect);
+        assertEquals("WebSocket connect [chat] wss://chat.example.com:8443/socket", connect.getLabel());
+
+        ScriptStep send = webSocket("send");
+        send.setPayload("{\"op\":\n  \"join\"}");
+        ScriptUtil.updateStepLabel(send);
+        assertEquals("WebSocket send [chat] {\"op\": \"join\"}", send.getLabel());
+
+        ScriptStep expect = webSocket("expect", "ws-enabled", "false");
+        expect.setResponse("{\"op\":\"joined\"}");
+        ScriptUtil.updateStepLabel(expect);
+        assertEquals("WebSocket expect [chat] {\"op\":\"joined\"} (disabled)", expect.getLabel());
+
+        ScriptStep close = webSocket("close");
+        ScriptUtil.updateStepLabel(close);
+        assertEquals("WebSocket close [chat]", close.getLabel());
+    }
+
+    @Test
+    public void webSocketExpectAssignmentsCountAsAssignments() {
+        ScriptStep expect = webSocket("expect");
+        expect.getResponseData().add(new com.intuit.tank.project.RequestData("sessionId", "=/id", "bodyAssignment"));
+        assertEquals(1, ScriptUtil.getAssignments(expect).size());
+    }
 }

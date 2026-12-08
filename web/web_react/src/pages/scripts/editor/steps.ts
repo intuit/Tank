@@ -57,6 +57,7 @@ export const STEP_TYPES: Record<string, string> = {
   authentication: 'Authentication',
   clear: 'Clear session',
   timer: 'Timer',
+  websocket: 'WebSocket',
 };
 
 export interface Problem {
@@ -110,7 +111,55 @@ export const KEYS = {
   loggingKey: 'logging-key',
   isStart: 'is-start',
   aggregatorPair: 'aggregator-pair',
+  wsAction: 'ws-action',
+  wsConnection: 'ws-connection',
+  wsTimeout: 'ws-timeout',
+  wsBinary: 'ws-binary',
+  wsMatch: 'ws-match',
+  wsEnabled: 'ws-enabled',
+  wsCloseCode: 'ws-close-code',
 } as const;
+
+/** What a WebSocket step does on its connection (ScriptConstants.WS_ACTION_*) */
+export const WS_ACTIONS = [
+  { label: 'Connect', value: 'connect' },
+  { label: 'Send', value: 'send' },
+  { label: 'Expect', value: 'expect' },
+  { label: 'Close', value: 'close' },
+] as const;
+export type WsAction = (typeof WS_ACTIONS)[number]['value'];
+export const WS_PROTOCOLS = ['ws', 'wss'];
+/** ScriptConstants.WS_DEFAULT_CONNECTION */
+export const WS_DEFAULT_CONNECTION = 'ws1';
+
+export function wsAction(step: ScriptStep): WsAction | undefined {
+  const action = dataValue(step, KEYS.wsAction);
+  return WS_ACTIONS.some((a) => a.value === action) ? (action as WsAction) : undefined;
+}
+
+/** An expect step recorded from server traffic is imported switched off, and left out of the test until enabled */
+export function wsEnabled(step: ScriptStep): boolean {
+  return dataValue(step, KEYS.wsEnabled)?.toLowerCase() !== 'false';
+}
+
+/** ScriptUtil.getWebSocketLabel */
+function webSocketLabel(step: ScriptStep): string {
+  const action = dataValue(step, KEYS.wsAction) ?? '';
+  const prefix = `WebSocket ${action} [${dataValue(step, KEYS.wsConnection) || WS_DEFAULT_CONNECTION}]`;
+  let detail = '';
+  if (action === 'connect') {
+    detail = `${step.protocol ?? ''}://${step.hostname ?? ''}${step.simplePath ?? ''}`;
+  } else if (action === 'send') {
+    detail = step.payload ?? '';
+  } else if (action === 'expect') {
+    // the recorded message isn't loaded into the editor; keep the part of the server's label that shows it
+    detail =
+      step.response ??
+      (step.label ?? '').replace(/^WebSocket expect \[[^\]]*\] ?/, '').replace(/ ?\(disabled\)$/, '');
+  }
+  const label = `${prefix} ${detail}`.replace(/\s+/g, ' ').trim();
+  return wsEnabled(step) ? label : `${label} (disabled)`;
+}
 
 export function dataValue(step: ScriptStep, key: string): string | undefined {
   return step.data?.find((d) => d.key === key)?.value;
@@ -159,6 +208,9 @@ export function withLabel(step: ScriptStep): ScriptStep {
       break;
     case 'timer':
       label = `${value(KEYS.loggingKey)}:${value(KEYS.isStart)}`;
+      break;
+    case 'websocket':
+      label = webSocketLabel(step);
       break;
   }
   return { ...step, label: label.length > 1024 ? `${label.slice(0, 1021)}...` : label, comments };
@@ -275,6 +327,25 @@ export function newRequest(): ScriptStep {
     responseCookies: [],
     responseData: [],
   };
+}
+
+/** A new WebSocket step for the action, on the default connection */
+export function newWebSocketStep(action: WsAction): ScriptStep {
+  return {
+    uuid: newUuid(),
+    type: 'websocket',
+    ...(action === 'connect' ? { protocol: 'wss', simplePath: '/' } : {}),
+    data: data('websocket', { [KEYS.wsAction]: action, [KEYS.wsConnection]: WS_DEFAULT_CONNECTION }),
+    requestheaders: [],
+    queryStrings: [],
+    responseData: [],
+  };
+}
+
+/** The step's data with these WebSocket keys set, or removed when the value is empty */
+export function withWsData(step: ScriptStep, entries: Record<string, string | undefined>): Schemas['StepDataTO'][] {
+  const kept = (step.data ?? []).filter((d) => !(d.key !== undefined && d.key in entries));
+  return [...kept, ...data('websocket', entries)];
 }
 
 /** ScriptConstants.SCRIPT and TEST_DATA */

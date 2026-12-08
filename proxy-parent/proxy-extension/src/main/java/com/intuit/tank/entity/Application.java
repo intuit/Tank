@@ -30,6 +30,7 @@ import com.intuit.tank.conversation.Header;
 import com.intuit.tank.conversation.Request;
 import com.intuit.tank.conversation.Response;
 import com.intuit.tank.conversation.Transaction;
+import com.intuit.tank.conversation.WebSocketMessage;
 import com.intuit.tank.proxy.config.ConfigInclusionExclusionRule;
 import com.intuit.tank.proxy.config.ProxyConfiguration;
 import com.intuit.tank.proxy.config.TransactionPart;
@@ -172,8 +173,13 @@ public final class Application {
         return ret;
     }
 
-    public synchronized void setResponseForCurrentTransaction(Transaction transaction, Response response)
+    /**
+     * @return true if the transaction was written to the recording, false if it was filtered out or nothing is being
+     *         recorded
+     */
+    public synchronized boolean setResponseForCurrentTransaction(Transaction transaction, Response response)
             throws JAXBException {
+        boolean recorded = false;
         if (transaction != null && sessionStarted && !paused) {
             int statusCode = HeaderParser.extractStatusCode(response.getFirstLine());
             HeaderParser hp = new HeaderParser(response);
@@ -202,9 +208,24 @@ public final class Application {
                     proxyConfiguration.getExclusions(), false)) {
                 marshaller.marshal(transaction, osw);
                 filtered = false;
+                recorded = true;
             }
             if (listener != null) {
                 listener.transactionProcessed(transaction, filtered);
+            }
+        }
+        return recorded;
+    }
+
+    /**
+     * Writes a message from a WebSocket connection whose handshake transaction was recorded. Called from the two
+     * threads relaying that connection, so messages land in the recording in the order they are seen.
+     */
+    public synchronized void webSocketMessageRecorded(WebSocketMessage message) throws JAXBException {
+        if (message != null && sessionStarted && !paused) {
+            marshaller.marshal(message, osw);
+            if (listener != null) {
+                listener.webSocketMessageRecorded(message);
             }
         }
     }
