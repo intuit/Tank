@@ -1,3 +1,15 @@
+# 5.2.3 (Wed Dec 09 2026)
+
+#### 🐛 Bug Fix
+
+- fix: restrict what scripts can reach and stop runaway scripts [#600](https://github.com/intuit/Tank/pull/600) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.2.2 (Wed Dec 09 2026)
 
 #### 🐛 Bug Fix
