@@ -41,6 +41,24 @@ class SandboxedExternalScriptTesterTest {
     }
 
     @Test
+    void membersTheDocsDoNotListAreBlocked() {
+        String output = tester.run("filter.js", "ioBean.getOutputs(); ioBean.println('escaped');", script()).output();
+        assertTrue(output.contains("Exception thrown") && output.contains("getOutputs"), output);
+        assertFalse(output.contains("escaped"), output);
+    }
+
+    @Test
+    void aRunawayScriptIsStoppedNotLeftRunning() throws InterruptedException {
+        Run run = tester.run("filter.js", "while (true) {}", script());
+        assertTrue(run.timedOut());
+        // the worker used to keep its thread and its slot; now cancelling frees both
+        Thread.sleep(500);
+        assertTrue(Thread.getAllStackTraces().keySet().stream()
+                .noneMatch(t -> t.getName().equals("external-script-test") && t.isAlive()),
+                "the script thread should have ended");
+    }
+
+    @Test
     void otherJavaClassesAreBlocked() {
         String output = tester.run("filter.js",
                 "var Runtime = Java.type('java.lang.Runtime'); ioBean.println('escaped');", script()).output();
@@ -53,7 +71,7 @@ class SandboxedExternalScriptTesterTest {
         String output = tester.run("filter.js",
                 "var c = ioBean.getInput('script').getClass().forName('java.lang.Runtime'); ioBean.println('escaped ' + c);",
                 script()).output();
-        assertTrue(output.contains("Exception thrown") && output.contains("forName"), "blocked by the host access rules: " + output);
+        assertTrue(output.contains("Exception thrown") && output.contains("getClass"), "blocked by the host access rules: " + output);
         assertFalse(output.contains("escaped"), output);
     }
 

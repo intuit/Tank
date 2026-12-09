@@ -177,9 +177,13 @@ public class JexlIOFunctions implements ExpressionContextVisitor {
                 LOG.warn(LogUtil.getLogMessage("Cannot read config. Using datafileDir of " + datafileDir,
                         LogEventType.System));
             }
-            File f = new File(datafileDir, fileName);
+            File f = DataFileLocator.resolve(datafileDir, fileName);
+            if (f == null) {
+                LOG.warn(LogUtil.getLogMessage("Refusing to read " + fileName
+                        + ": it is outside the data file directory", LogEventType.System));
+            }
             try {
-                if (f.exists()) {
+                if (f != null && f.exists()) {
                     ret = FileUtils.readFileToByteArray(f);
                 }
             } catch (Exception e) {
@@ -212,9 +216,13 @@ public class JexlIOFunctions implements ExpressionContextVisitor {
                 LOG.warn(LogUtil.getLogMessage("Cannot read config. Using datafileDir of " + datafileDir,
                         LogEventType.System));
             }
-            File f = new File(datafileDir, fileName);
+            File f = DataFileLocator.resolve(datafileDir, fileName);
+            if (f == null) {
+                LOG.warn(LogUtil.getLogMessage("Refusing to read " + fileName
+                        + ": it is outside the data file directory", LogEventType.System));
+            }
             try {
-                if (f.exists()) {
+                if (f != null && f.exists()) {
                     ret = FileUtils.readFileToByteArray(f);
                 }
             } catch (Exception e) {

@@ -11,7 +11,7 @@ Two parts of Tank run code you write: [Logic steps](scripts.md#logic) in a scrip
 
 ## Available engines
 
-- **JavaScript** (the [Nashorn](https://github.com/openjdk/nashorn) engine) is always present, on the agent and on the controller.
+- **JavaScript** (the [GraalJS](https://www.graalvm.org/javascript/) engine) is always present, on the agent and on the controller.
 - **Groovy** and **Ruby** (JRuby) are only bundled when Tank is built with the `script-engines` Maven profile:
 
     ```bash
@@ -31,6 +31,29 @@ Two parts of Tank run code you write: [Logic steps](scripts.md#logic) in a scrip
 | `setOutput(name, value)` / `getOutput(name)` | Sets or reads an output value. |
 | `println(text)`, `print(text)` | Writes to the script's output. |
 | `debug(text)`, `error(text)` | Writes at debug or error level. |
+
+## What a script can use
+
+A script can call only the members documented here, plus the helper functions below and everything built into JavaScript (`JSON`, `Date`, `Math`, regular expressions and so on). Any other call fails with an error that names the member, for example `Unknown identifier: getContext`. This includes `getClass()` and the rest of Java reflection.
+
+| Object | Members a script can call |
+| :----- | :------------------------ |
+| `ioBean` | `getInput`, `getOutput`, `setOutput`, `println`, `print`, `debug`, `error` |
+| `variables` | `getVariable`, `addVariable(name, value)`, `evaluate` |
+| `request` | `getBody` |
+| `response` | `getBody`, `getHttpCode` |
+| `script`, its steps and their builders | every public method of `ScriptTO`, `ScriptStepTO` and `StepDataTO` |
+
+To work with Java types, load them with `Java.type`. Only these are available, and a script can call their public methods, passing JavaScript functions where Java wants a lambda (`removeIf`, `sort`):
+
+- `java.util`: `ArrayList`, `LinkedList`, `HashMap`, `LinkedHashMap`, `TreeMap`, `HashSet`, `LinkedHashSet`, `TreeSet`, `List`, `Map`, `Set`, `Collection`, `Collections`, `Arrays`, `Objects`, `Optional`, `UUID`, `Date` and `Base64`, plus `java.lang.String`.
+- `com.intuit.tank.script.models`: the script classes an external filter reads and builds (`ScriptTO`, `ScriptStepTO`, `StepDataTO`).
+
+A script can't read or write files, use the network, start processes or threads, or read environment variables. `ioFunctions.getFileData`, `getFileBytes` and `getCSVData` read only from the data file directory; a name that leads outside it returns nothing and is logged.
+
+Passing a number or a boolean where Java expects text works, as it always did: `setVariable("count", 3)` stores `"3"`.
+
+A script that is still running after 60 seconds is stopped, and a Logic step that is stopped fails the way any script error does. Change the limit with the `tank.script.timeout-ms` JVM option, in milliseconds (`0` removes the limit): in `jvmArgs` of the instance types in `settings.xml` for the agents (see [Configuration](../installation-guide/configuration.md)), and in the controller's JVM options for external filters and the web test button.
 
 ## Logic steps
 
