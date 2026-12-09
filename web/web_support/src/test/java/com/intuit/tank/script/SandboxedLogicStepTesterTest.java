@@ -37,6 +37,20 @@ class SandboxedLogicStepTesterTest {
         assertTrue(result.output().contains("action = goto"), "outputs are listed: " + result.output());
     }
 
+    @Test
+    void numbersPassedToSetVariableAreStoredAsStrings() {
+        LogicTestResult result = tester.test(request("setVariable('count', 3);\nsetVariable('half', 0.5);"));
+        assertFalse(result.timedOut());
+        assertTrue(result.output().contains("count = 3"), result.output());
+        assertTrue(result.output().contains("half = 0.5"), result.output());
+    }
+
+    @Test
+    void membersTheDocsDoNotListAreBlocked() {
+        String output = blocked("ioBean.getInput('variables').getContext()");
+        assertTrue(output.contains("getContext"), output);
+    }
+
     private String blocked(String escape) {
         String output = tester.test(request(escape + "; log('escaped');")).output();
         assertTrue(output.contains("Exception thrown"), output);

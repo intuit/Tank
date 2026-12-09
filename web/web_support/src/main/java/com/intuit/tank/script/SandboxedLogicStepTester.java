@@ -25,7 +25,6 @@ import com.oracle.truffle.js.scriptengine.GraalJSScriptEngine;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.HostAccess;
 
-import java.lang.invoke.MethodHandles;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
@@ -122,19 +121,9 @@ public class SandboxedLogicStepTester implements LogicStepTester {
     }
 
     static GraalJSScriptEngine sandboxedEngine() {
-        HostAccess hostAccess = JsEngineFactory.withNashornCoercions(HostAccess.newBuilder(HostAccess.ALL))
-                .denyAccess(Class.class)
-                .denyAccess(ClassLoader.class)
-                .denyAccess(Module.class)
-                .denyAccess(java.lang.reflect.AccessibleObject.class)
-                .denyAccess(MethodHandles.Lookup.class)
-                .denyAccess(Thread.class)
-                .denyAccess(Runtime.class)
-                .denyAccess(ProcessBuilder.class)
-                .denyAccess(Process.class)
-                .build();
+        HostAccess hostAccess = JsEngineFactory.hostAccess();
         // file, network, process and thread access stay at their defaults, which are off
-        return GraalJSScriptEngine.create(null, Context.newBuilder("js")
+        return GraalJSScriptEngine.create(null, JsEngineFactory.withContextHardening(Context.newBuilder("js"))
                 .allowExperimentalOptions(true)
                 .allowHostAccess(hostAccess)
                 .allowHostClassLookup(className -> false)

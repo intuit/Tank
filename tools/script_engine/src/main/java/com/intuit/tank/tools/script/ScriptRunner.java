@@ -56,7 +56,8 @@ public class ScriptRunner {
     }
 
     /**
-     * 
+     * Runs the script with the default time limit, {@link JsEngineFactory#defaultTimeoutMs()}.
+     *
      * @param scriptName
      * @param script
      * @param engine
@@ -64,18 +65,45 @@ public class ScriptRunner {
      * @param output
      * @return
      * @throws ScriptException
+     *             if the script fails, or a {@link ScriptTimeoutException} if it is stopped for running too long
      */
     public ScriptIOBean runScript(@Nullable String scriptName, @Nonnull String script, @Nonnull ScriptEngine engine,
             @Nonnull Map<String, Object> inputs, OutputLogger output) throws ScriptException {
+        return runScript(scriptName, script, engine, inputs, output, JsEngineFactory.defaultTimeoutMs());
+    }
+
+    /**
+     * Runs the script and stops it if it is still running after {@code timeoutMs}.
+     *
+     * @param timeoutMs
+     *            the longest the script may run; 0 for no limit
+     * @throws ScriptTimeoutException
+     *             if the script was stopped for running too long. The engine cannot be used again.
+     */
+    public ScriptIOBean runScript(@Nullable String scriptName, @Nonnull String script, @Nonnull ScriptEngine engine,
+            @Nonnull Map<String, Object> inputs, OutputLogger output, long timeoutMs) throws ScriptException {
         ScriptIOBean ioBean = null;
-        try ( Reader reader =  new StringReader(script) ){
-            ioBean = new ScriptIOBean(inputs, output);
-            engine.put("ioBean", ioBean);
-            ioBean.debug("Starting scriptEngine...");
-            engine.eval(reader, engine.getContext());
-            ioBean.debug("Finished scriptEngine...");
-        } catch (ScriptException e) {
-            throw new ScriptException(e.getMessage(), scriptName, e.getLineNumber(), e.getColumnNumber());
+        try (Reader reader = new StringReader(script);
+                JsEngineFactory.Watchdog watchdog = JsEngineFactory.watch(engine, timeoutMs)) {
+            try {
+                ioBean = new ScriptIOBean(inputs, output);
+                engine.put("ioBean", ioBean);
+                ioBean.debug("Starting scriptEngine...");
+                engine.eval(reader, engine.getContext());
+                ioBean.debug("Finished scriptEngine...");
+            } catch (ScriptException | RuntimeException e) {
+                if (watchdog.fired()) {
+                    throw new ScriptTimeoutException(scriptName, timeoutMs);
+                }
+                if (e instanceof ScriptException) {
+                    ScriptException se = (ScriptException) e;
+                    throw new ScriptException(se.getMessage(), scriptName, se.getLineNumber(), se.getColumnNumber());
+                }
+                throw e;
+            }
+            if (watchdog.fired()) {
+                throw new ScriptTimeoutException(scriptName, timeoutMs);
+            }
         } catch (IOException e) {
             throw new ScriptException(e.getMessage(), scriptName, 0, 0);
         }

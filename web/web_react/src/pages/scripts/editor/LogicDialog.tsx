@@ -141,8 +141,8 @@ export function LogicDialog({
         {showHelp && (
           <div className="logic-help">
             <p className="field-help">
-              Tank runs this before your script, so a script can call these. Print with <code>logger.info(...)</code> to
-              see values in a test.
+              Tank runs this before your script, so a script can call these. Print with <code>log(...)</code> to see
+              values in a test.
             </p>
             <LazyCodeEditor value={options.data?.logicStep?.insertBefore ?? ''} readOnly label="Code that runs before the script" minHeight="8rem" />
           </div>

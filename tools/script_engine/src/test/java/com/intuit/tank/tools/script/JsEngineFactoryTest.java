@@ -3,6 +3,7 @@ package com.intuit.tank.tools.script;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.Map;
 import javax.script.ScriptEngine;
 import javax.script.ScriptException;
 
@@ -10,33 +11,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+/**
+ * GraalJS refuses to pass a JS number or boolean to a Java {@code String} parameter, which Nashorn allowed.
+ * These tests keep that Nashorn behavior in place for the engines {@link JsEngineFactory} creates. They use
+ * {@code ioBean.println(String)}, which is part of the documented API, as the String parameter.
+ */
 class JsEngineFactoryTest {
 
-    public static class Sink {
-        String last;
-        String picked;
-
-        public void set(String key, String value) {
-            last = key + "=" + value;
-        }
-
-        public void pick(String value) {
-            picked = "string:" + value;
-        }
-
-        public void pick(int value) {
-            picked = "int:" + value;
-        }
-    }
-
     private ScriptEngine engine;
-    private Sink sink;
+    private StringOutputLogger output;
 
     @BeforeEach
     void setUp() {
         engine = JsEngineFactory.createJsEngine();
-        sink = new Sink();
-        engine.put("sink", sink);
+        output = new StringOutputLogger();
+        engine.put("ioBean", new ScriptIOBean(Map.of(), output));
     }
 
     @AfterEach
@@ -44,56 +33,52 @@ class JsEngineFactoryTest {
         JsEngineFactory.close(engine);
     }
 
+    /** Runs the script and returns what the last {@code ioBean.println} wrote. */
+    private String printed(String js) throws ScriptException {
+        engine.eval(js);
+        String[] lines = output.getOutput().trim().split("\\R");
+        return lines[lines.length - 1].trim();
+    }
+
     @Test
     void numberCanBePassedAsString() throws ScriptException {
-        engine.eval("sink.set('minTime', 13431 - 2000);");
-        assertEquals("minTime=11431", sink.last);
+        assertEquals("11431", printed("ioBean.println(13431 - 2000);"));
     }
 
     @Test
     void decimalAndWholeDoublesAreFormattedLikeJavaScript() throws ScriptException {
-        engine.eval("sink.set('a', 0.5);");
-        assertEquals("a=0.5", sink.last);
-        engine.eval("sink.set('b', 2.0);");
-        assertEquals("b=2", sink.last);
-        engine.eval("sink.set('c', 1e21);");
-        assertEquals("c=1000000000000000000000", sink.last);
-        engine.eval("sink.set('d', -0.25);");
-        assertEquals("d=-0.25", sink.last);
+        assertEquals("0.5", printed("ioBean.println(0.5);"));
+        assertEquals("2", printed("ioBean.println(2.0);"));
+        assertEquals("1000000000000000000000", printed("ioBean.println(1e21);"));
+        assertEquals("-0.25", printed("ioBean.println(-0.25);"));
     }
 
     @Test
     void nanAndInfinityAreFormattedLikeJavaScript() throws ScriptException {
-        engine.eval("sink.set('n', NaN);");
-        assertEquals("n=NaN", sink.last);
-        engine.eval("sink.set('p', Infinity);");
-        assertEquals("p=Infinity", sink.last);
-        engine.eval("sink.set('m', -Infinity);");
-        assertEquals("m=-Infinity", sink.last);
+        assertEquals("NaN", printed("ioBean.println(NaN);"));
+        assertEquals("Infinity", printed("ioBean.println(Infinity);"));
+        assertEquals("-Infinity", printed("ioBean.println(-Infinity);"));
     }
 
     @Test
     void booleanCanBePassedAsString() throws ScriptException {
-        engine.eval("sink.set('flag', true);");
-        assertEquals("flag=true", sink.last);
+        assertEquals("true", printed("ioBean.println(true);"));
     }
 
     @Test
     void stringsAreUnchanged() throws ScriptException {
-        engine.eval("sink.set('k', 'v');");
-        assertEquals("k=v", sink.last);
+        assertEquals("v", printed("ioBean.println('v');"));
     }
 
     @Test
     void numericOverloadStillWinsOverStringCoercion() throws ScriptException {
-        engine.eval("sink.pick(5);");
-        assertEquals("int:5", sink.picked);
-        engine.eval("sink.pick('5');");
-        assertEquals("string:5", sink.picked);
+        // java.util.Date has both Date(long) and Date(String); a number must reach the long one
+        engine.eval("var d = new (Java.type('java.util.Date'))(5);");
+        assertEquals(5L, engine.eval("d.getTime()"));
     }
 
     @Test
     void otherTypesAreStillRejectedForStringParameters() {
-        assertThrows(ScriptException.class, () -> engine.eval("sink.set('k', {a: 1});"));
+        assertThrows(ScriptException.class, () -> engine.eval("ioBean.println({a: 1});"));
     }
 }

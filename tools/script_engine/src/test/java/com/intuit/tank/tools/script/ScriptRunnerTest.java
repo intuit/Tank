@@ -119,9 +119,23 @@ class ScriptRunnerTest {
     }
 
     @Test
-    void testAllowedClassLookupPermitsJavaUtil() {
+    void testAllowedClassLookupPermitsCollectionsAndValueTypes() {
         assertTrue(JsEngineFactory.isAllowedClass("java.util.HashMap"));
         assertTrue(JsEngineFactory.isAllowedClass("java.util.List"));
+        assertTrue(JsEngineFactory.isAllowedClass("java.util.ArrayList"));
+        assertTrue(JsEngineFactory.isAllowedClass("java.util.UUID"));
+    }
+
+    @Test
+    void testAllowedClassLookupBlocksRestOfJavaUtil() {
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.zip.ZipFile"));
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.jar.JarFile"));
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.logging.FileHandler"));
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.Timer"));
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.ServiceLoader"));
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.Scanner"));
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.concurrent.Executors"));
+        assertFalse(JsEngineFactory.isAllowedClass("java.util.prefs.Preferences"));
     }
 
     @Test

@@ -128,7 +128,7 @@ To test a filter:
 `Open Script...`, `Save Script...` and `Save Script As...` work on the local disk in local storage mode (the default). `Toggle Storage Mode` switches to remote mode, where they list and save the controller's external scripts instead.
 
 !!! note "Languages"
-    JavaScript (Nashorn) is always included. Groovy and Ruby (JRuby) appear in the language list only when the jar was built with `mvn clean install -P release,script-engines`.
+    JavaScript (GraalJS) is always included. Groovy and Ruby (JRuby) appear in the language list only when the jar was built with `mvn clean install -P release,script-engines`.
 
 ## Tank Proxy (recorder)
 The Tank Proxy records the traffic of a browser session and saves it as Tank XML, which you then upload as a new script (see [Importing a recorded Script](key-concepts/scripts.md#importing-a-recorded-script)).

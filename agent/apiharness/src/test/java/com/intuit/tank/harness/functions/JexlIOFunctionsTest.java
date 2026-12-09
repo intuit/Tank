@@ -151,6 +151,17 @@ public class JexlIOFunctionsTest {
     }
 
     @Test
+    public void testGetFileDataRefusesNamesOutsideTheDataFileDirectory() throws Exception {
+        try (TestDataFiles files = new TestDataFiles()) {
+            JexlIOFunctions functions = new JexlIOFunctions();
+            String escape = "../../../../../../../../../../../../etc/hosts";
+
+            assertEquals("", functions.getFileData(escape));
+            assertArrayEquals(new byte[0], functions.getFileBytes(escape));
+        }
+    }
+
+    @Test
     public void testGetFileDataOfDirectoryIsEmpty() throws Exception {
         try (TestDataFiles files = new TestDataFiles()) {
             JexlIOFunctions functions = new JexlIOFunctions();

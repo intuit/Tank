@@ -67,7 +67,12 @@ public class CSVReader {
         } catch (Exception e) {
             LOG.warn("Cannot read config. Using datafileDir of " + datafileDir);
         }
-        File csvFile = new File(datafileDir, fileName);
+        File csvFile = DataFileLocator.resolve(datafileDir, fileName);
+        if (csvFile == null) {
+            LOG.warn(LogUtil.getLogMessage("Refusing to read CSV file " + fileName
+                    + ": it is outside the data file directory"));
+            return;
+        }
         LOG.debug(LogUtil.getLogMessage("READING CSV FILE: " + csvFile.getAbsolutePath()));
         try ( BufferedReader br = new BufferedReader(
                 new InputStreamReader(
