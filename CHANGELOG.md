@@ -1,3 +1,15 @@
+# 5.2.2 (Wed Dec 09 2026)
+
+#### 🐛 Bug Fix
+
+- fix: let scripts pass numbers and booleans to Java String parameters under GraalJS [#599](https://github.com/intuit/Tank/pull/599) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.2.1 (Tue Dec 08 2026)
 
 #### 🐛 Bug Fix
