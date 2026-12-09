@@ -14,6 +14,7 @@ import com.intuit.tank.rest.mvc.rest.models.LogicTestRequest;
 import com.intuit.tank.rest.mvc.rest.models.LogicTestResult;
 import com.intuit.tank.rest.mvc.rest.services.scripts.LogicStepTester;
 import com.intuit.tank.tools.script.ScriptIOBean;
+import com.intuit.tank.tools.script.JsEngineFactory;
 import com.intuit.tank.tools.script.ScriptRunner;
 import com.intuit.tank.tools.script.StringOutputLogger;
 import com.intuit.tank.vm.common.LogicScriptUtil;
@@ -121,7 +122,7 @@ public class SandboxedLogicStepTester implements LogicStepTester {
     }
 
     static GraalJSScriptEngine sandboxedEngine() {
-        HostAccess hostAccess = HostAccess.newBuilder(HostAccess.ALL)
+        HostAccess hostAccess = JsEngineFactory.withNashornCoercions(HostAccess.newBuilder(HostAccess.ALL))
                 .denyAccess(Class.class)
                 .denyAccess(ClassLoader.class)
                 .denyAccess(Module.class)
