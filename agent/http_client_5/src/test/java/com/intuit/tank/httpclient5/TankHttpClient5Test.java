@@ -331,7 +331,7 @@ public class TankHttpClient5Test {
                         .withHeader("Set-Cookie", "third=3; Path=/"))
         );
 
-        BaseRequest request = getRequest(new TankHttpClient3(), wireMockServer.baseUrl() + "/init");
+        BaseRequest request = getRequest(new TankHttpClient5(), wireMockServer.baseUrl() + "/init");
         request.doPost(null);
         BaseResponse response = request.getResponse();
 
