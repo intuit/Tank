@@ -189,15 +189,21 @@ public class JobRequestTest {
     }
 
     @Test
-    public void run_pharosProvider_hasNoEnvironmentAndLogsError() {
+    public void run_regionPicksEnvironment_whateverTheRequestProvider() {
         VMJobRequest request = jobRequest(IncrementStrategy.standard, 1, 0);
         request.setProvider(VMProvider.Pharos);
         VMTracker tracker = mock(VMTracker.class);
-        try (MockedConstruction<AmazonInstance> amazon = mockConstruction(AmazonInstance.class)) {
+        try (MockedConstruction<AmazonInstance> amazon = mockConstruction(AmazonInstance.class,
+                     (mock, ctx) -> assertEquals(request.getRegion(), ctx.arguments().get(0)));
+             MockedConstruction<VMImageDao> ignoredDao = mockConstruction(VMImageDao.class);
+             MockedConstruction<AgentWatchdog> ignoredWatchdog = mockConstruction(AgentWatchdog.class)) {
             new JobRequest(request, tracker).run();
-            assertTrue(amazon.constructed().isEmpty());
+
+            assertEquals(1, amazon.constructed().size());
+            ArgumentCaptor<VMInstanceRequest> captor = ArgumentCaptor.forClass(VMInstanceRequest.class);
+            verify(amazon.constructed().get(0)).create(captor.capture());
+            assertEquals(VMProvider.Amazon, captor.getValue().getProvider());
         }
-        verifyNoInteractions(tracker);
     }
 
     @Test

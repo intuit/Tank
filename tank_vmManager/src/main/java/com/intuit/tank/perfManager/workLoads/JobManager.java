@@ -66,7 +66,7 @@ import com.intuit.tank.vm.vmManager.JobRequest;
 import com.intuit.tank.vm.vmManager.JobVmCalculator;
 import com.intuit.tank.vm.vmManager.RegionRequest;
 import com.intuit.tank.vm.vmManager.VMTerminator;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
+import com.intuit.tank.vmManager.environment.EnvironmentFactory;
 import org.apache.logging.log4j.message.ObjectMessage;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -543,14 +543,14 @@ public class JobManager implements Serializable {
     }
 
     /**
-     * If the controller has been rebooted, and jobInfoMapLocalCache doesn't have a registered agent, then search for the instance in AWS
+     * If the controller has been rebooted, and jobInfoMapLocalCache doesn't have a registered agent, then search for the instance in each configured region
      * @param instanceId
      * @return AgentData
      */
     private AgentData findAgent(String instanceId) {
         String instanceUrl;
         for (VMRegion region : tankConfig.getVmManagerConfig().getRegions()) {
-            Optional<String> instanceUrlOptional = new AmazonInstance(region).findDNSName(instanceId);
+            Optional<String> instanceUrlOptional = EnvironmentFactory.forRegion(region).findDNSName(instanceId);
             if (instanceUrlOptional.isPresent()) {
                 instanceUrl = "http://" + instanceUrlOptional.get() + ":" + tankConfig.getAgentConfig().getAgentPort();
                 return new AgentData("0", instanceId, instanceUrl, 0, region, "zone");

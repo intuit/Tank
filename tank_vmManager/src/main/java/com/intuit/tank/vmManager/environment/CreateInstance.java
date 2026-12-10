@@ -27,7 +27,6 @@ import com.intuit.tank.vm.api.enumerated.JobStatus;
 import com.intuit.tank.vm.api.enumerated.VMImageType;
 import com.intuit.tank.vm.vmManager.VMInformation;
 import com.intuit.tank.vm.vmManager.VMInstanceRequest;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
 
 public class CreateInstance implements Runnable {
 
@@ -45,9 +44,12 @@ public class CreateInstance implements Runnable {
     @Override
     public void run() {
         IEnvironmentInstance environment = this.getEnvironment();
+        if (environment == null) {
+            return;
+        }
         List<VMInformation> vmInfo = environment.create(request);
 
-        logger.info("Created " + vmInfo.size() + " Amazon instances.");
+        logger.info("Created " + vmInfo.size() + " agent instances in " + request.getRegion());
         VMImageDao dao = new VMImageDao();
         // persist the VMImages to database:
         for (VMInformation info : vmInfo) {
@@ -68,21 +70,11 @@ public class CreateInstance implements Runnable {
     }
 
     /**
-     * Get the appropriate environment
-     * 
-     * @return The appropriate environment object
+     * @return the environment that manages agents in the request's region, or null if it can't be created
      */
     private IEnvironmentInstance getEnvironment() {
-        IEnvironmentInstance environment = null;
         try {
-            switch (this.request.getProvider()) {
-            case Amazon:
-                environment = new AmazonInstance(request.getRegion());
-                break;
-            case Pharos:
-                break;
-            }
-            return environment;
+            return EnvironmentFactory.forRegion(request.getRegion());
         } catch (Exception ex) {
             logger.error(ex.getMessage());
             return null;

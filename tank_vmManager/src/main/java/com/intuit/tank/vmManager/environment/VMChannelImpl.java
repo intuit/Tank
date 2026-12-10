@@ -17,6 +17,8 @@ package com.intuit.tank.vmManager.environment;
  */
 
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 import jakarta.annotation.Nonnull;
 
@@ -26,21 +28,31 @@ import com.intuit.tank.vm.settings.TankConfig;
 import com.intuit.tank.vm.vmManager.VMChannel;
 import com.intuit.tank.vm.vmManager.VMInformation;
 import com.intuit.tank.vm.vmManager.VMInstanceRequest;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
  * CloudChannelImpl
- * 
+ *
  * @author dangleton
- * 
+ *
  */
 public class VMChannelImpl implements VMChannel {
 
     private static final Logger LOG = LogManager.getLogger(VMChannelImpl.class);
 
+    private final Function<String, VMRegion> regionLookup;
+
     public VMChannelImpl() {
+        this(new RecordedRegionLookup());
+    }
+
+    /**
+     * @param regionLookup
+     *            returns the region an instance was launched in, or null if it isn't known
+     */
+    VMChannelImpl(Function<String, VMRegion> regionLookup) {
+        this.regionLookup = regionLookup;
     }
 
     /**
@@ -50,8 +62,7 @@ public class VMChannelImpl implements VMChannel {
     public List<VMInformation> findInstancesOfType(VMRegion region, VMImageType type) {
         LOG.debug("Finding instances of type: {} in region: {}", type, region);
         try {
-            AmazonInstance amazonInstance = new AmazonInstance(region);
-            List<VMInformation> instances = amazonInstance.findInstancesOfType(region, type);
+            List<VMInformation> instances = EnvironmentFactory.forRegion(region).findInstancesOfType(region, type);
             LOG.debug("Found {} instances of type: {} in region: {}", instances.size(), type, region);
             return instances;
         } catch (Exception e) {
@@ -67,9 +78,9 @@ public class VMChannelImpl implements VMChannel {
     public void terminateInstances(@Nonnull List<String> instanceIds) {
         LOG.debug("Terminating instances: {}", instanceIds);
         try {
-            for (VMRegion region : new TankConfig().getVmManagerConfig().getRegions()) {
-                LOG.debug("Terminating instances in region: {}", region);
-                new AmazonInstance(region).killInstances(instanceIds);
+            for (Map.Entry<VMRegion, List<String>> entry : byRegion(instanceIds).entrySet()) {
+                LOG.debug("Terminating instances {} in region: {}", entry.getValue(), entry.getKey());
+                EnvironmentFactory.forRegion(entry.getKey()).killInstances(entry.getValue());
             }
             LOG.info("Finished terminating instances: {}", instanceIds);
         } catch (Exception e) {
@@ -84,9 +95,9 @@ public class VMChannelImpl implements VMChannel {
     public void stopInstances(@Nonnull List<String> instanceIds) {
         LOG.debug("Stopping instances: {}", instanceIds);
         try {
-            for (VMRegion region : new TankConfig().getVmManagerConfig().getRegions()) {
-                LOG.debug("Stopping instances in region: {}", region);
-                new AmazonInstance(region).stopInstances(instanceIds);
+            for (Map.Entry<VMRegion, List<String>> entry : byRegion(instanceIds).entrySet()) {
+                LOG.debug("Stopping instances {} in region: {}", entry.getValue(), entry.getKey());
+                EnvironmentFactory.forRegion(entry.getKey()).stopInstances(entry.getValue());
             }
             LOG.debug("Finished stopping instances: {}", instanceIds);
         } catch (Exception e) {
@@ -101,13 +112,18 @@ public class VMChannelImpl implements VMChannel {
     public List<VMInformation> startInstances(@Nonnull VMInstanceRequest request) {
         LOG.debug("Starting instances with request: {}", request);
         try {
-            List<VMInformation> instances = new AmazonInstance(request.getRegion()).create(request);
+            List<VMInformation> instances = EnvironmentFactory.forRegion(request.getRegion()).create(request);
             LOG.debug("Started {} instances with request: {}", instances.size(), request);
             return instances;
         } catch (Exception e) {
             LOG.error("Error starting instances with request: {}", request, e);
             return List.of();
         }
+    }
+
+    private Map<VMRegion, List<String>> byRegion(List<String> instanceIds) {
+        return EnvironmentFactory.groupByRegion(instanceIds, regionLookup,
+                new TankConfig().getVmManagerConfig().getRegions());
     }
 
 }

@@ -1,6 +1,7 @@
 package com.intuit.tank.rest.mvc.rest.cloud;
 
 import com.intuit.tank.dao.JobInstanceDao;
+import com.intuit.tank.dao.VMImageDao;
 import com.intuit.tank.dao.WorkloadDao;
 import com.intuit.tank.dao.util.ProjectDaoUtil;
 import com.intuit.tank.harness.data.HDWorkload;
@@ -723,8 +724,8 @@ public class JobEventSenderTest {
     }
 
     @Test
-    @DisplayName("killInstances with multiple regions terminates in each region")
-    void killInstances_multipleRegions_terminatesInEach() {
+    @DisplayName("killInstances with multiple regions terminates only in the instance's tracked region")
+    void killInstances_multipleRegions_terminatesInTrackedRegion() {
         when(vmTracker.isDevMode()).thenReturn(false);
         CloudVmStatus existingStatus = createStatus("i-multi", JobStatus.Running, VMStatus.running);
         when(vmTracker.getStatus("i-multi")).thenReturn(existingStatus);
@@ -735,17 +736,43 @@ public class JobEventSenderTest {
         regions.add(VMRegion.US_WEST_2);
         regions.add(VMRegion.US_EAST);
         when(mockVmConfig.getRegions()).thenReturn(regions);
+        List<VMRegion> constructedFor = new ArrayList<>();
 
         try (MockedConstruction<TankConfig> tankConfigConstruction = Mockito.mockConstruction(TankConfig.class,
                      (mock, context) -> when(mock.getVmManagerConfig()).thenReturn(mockVmConfig));
-             MockedConstruction<AmazonInstance> amazonConstruction = Mockito.mockConstruction(AmazonInstance.class)) {
+             MockedConstruction<AmazonInstance> amazonConstruction = Mockito.mockConstruction(AmazonInstance.class,
+                     (mock, context) -> constructedFor.add((VMRegion) context.arguments().get(0)))) {
 
             jobEventSender.killInstances(Collections.singletonList("i-multi"));
 
-            // AmazonInstance constructed once per region
+            // createStatus tracks the instance in US_WEST_2
+            assertEquals(List.of(VMRegion.US_WEST_2), constructedFor);
+            verify(amazonConstruction.constructed().get(0)).killInstances(Collections.singletonList("i-multi"));
+        }
+    }
+
+    @Test
+    @DisplayName("killInstances with no known region terminates in every region")
+    void killInstances_unknownRegion_terminatesInEveryRegion() {
+        when(vmTracker.isDevMode()).thenReturn(false);
+        when(vmTracker.getStatus("i-lost")).thenReturn(null);
+
+        VmManagerConfig mockVmConfig = mock(VmManagerConfig.class);
+        Set<VMRegion> regions = new LinkedHashSet<>();
+        regions.add(VMRegion.US_WEST_2);
+        regions.add(VMRegion.US_EAST);
+        when(mockVmConfig.getRegions()).thenReturn(regions);
+
+        try (MockedConstruction<TankConfig> tankConfigConstruction = Mockito.mockConstruction(TankConfig.class,
+                     (mock, context) -> when(mock.getVmManagerConfig()).thenReturn(mockVmConfig));
+             MockedConstruction<VMImageDao> daoConstruction = Mockito.mockConstruction(VMImageDao.class);
+             MockedConstruction<AmazonInstance> amazonConstruction = Mockito.mockConstruction(AmazonInstance.class)) {
+
+            jobEventSender.killInstances(Collections.singletonList("i-lost"));
+
             assertEquals(2, amazonConstruction.constructed().size());
             for (AmazonInstance ai : amazonConstruction.constructed()) {
-                verify(ai).killInstances(Collections.singletonList("i-multi"));
+                verify(ai).killInstances(Collections.singletonList("i-lost"));
             }
         }
     }

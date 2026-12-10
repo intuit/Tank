@@ -14,13 +14,12 @@ package com.intuit.tank.vmManager.environment;
  */
 
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
+import java.util.Optional;
 
 import com.intuit.tank.vm.api.enumerated.VMImageType;
 import com.intuit.tank.vm.api.enumerated.VMRegion;
 import com.intuit.tank.vm.vmManager.VMInformation;
 import com.intuit.tank.vm.vmManager.VMRequest;
-import software.amazon.awssdk.services.ec2.model.Address;
 
 /**
  * IEnvironmentInstance Represents an environment to create or act upon in the cloud. TODO: This interface uses mixed
@@ -70,16 +69,23 @@ public interface IEnvironmentInstance {
     public List<VMInformation> findInstancesOfType(VMRegion region, VMImageType type);
 
     /**
-     * Associate the specified instance with the specified public IP.
-     * 
-     * @param instanceId
-     *            the instance to associate
-     * @param address
-     *            the address to associate
-     * @param latch
-     *            the count down latch to associate
+     * Finds the running agents this controller launched, for re-adoption after a controller restart. Each result
+     * carries its job id and launch time.
+     *
+     * @param controllerName
+     *            the controller's instance name, as tagged on the agents it launches
+     * @return the running agents launched by this controller
      */
-    public void associateAddress(String instanceId, Address address, CountDownLatch latch);
+    public List<VMInformation> findRunningAgents(String controllerName);
+
+    /**
+     * Finds the host name to reach an instance on: its public DNS name if it has one, otherwise its private one.
+     *
+     * @param instanceId
+     *            the instance to look up
+     * @return the host name, or empty if the instance isn't in this environment
+     */
+    public Optional<String> findDNSName(String instanceId);
 
     /**
      * Reboot the specified vms.

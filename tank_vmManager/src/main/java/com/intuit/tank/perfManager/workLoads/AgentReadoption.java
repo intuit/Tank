@@ -7,7 +7,7 @@ import com.intuit.tank.vm.settings.AgentConfig;
 import com.intuit.tank.vm.settings.TankConfig;
 import com.intuit.tank.vm.vmManager.VMInformation;
 import com.intuit.tank.vmManager.environment.JobRequest;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
+import com.intuit.tank.vmManager.environment.EnvironmentFactory;
 import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Initialized;
@@ -95,7 +95,7 @@ public class AgentReadoption {
             try {
                 List<VMInformation> runningAgents = new ArrayList<>();
                 for (VMRegion region : tankConfig.getVmManagerConfig().getRegions()) {
-                    runningAgents.addAll(new AmazonInstance(region).findRunningAgents(tankConfig.getInstanceName()));
+                    runningAgents.addAll(EnvironmentFactory.forRegion(region).findRunningAgents(tankConfig.getInstanceName()));
                 }
                 AgentConfig agentConfig = tankConfig.getAgentConfig();
                 adopt(runningAgents, jobManager.getControllerInitiatedAgentWsClient(),

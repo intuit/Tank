@@ -37,13 +37,11 @@ import com.intuit.tank.vm.vmManager.models.ValidationStatus;
 import com.intuit.tank.dao.VMImageDao;
 import com.intuit.tank.vm.api.enumerated.JobStatus;
 import com.intuit.tank.vm.api.enumerated.VMImageType;
-import com.intuit.tank.vm.api.enumerated.VMProvider;
 import com.intuit.tank.vm.vmManager.JobVmCalculator;
 import com.intuit.tank.vm.vmManager.VMInformation;
 import com.intuit.tank.vm.vmManager.VMInstanceRequest;
 import com.intuit.tank.vm.vmManager.VMJobRequest;
 import com.intuit.tank.vmManager.AgentWatchdog;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
 import org.apache.logging.log4j.message.ObjectMessage;
 
 public class JobRequest implements Runnable {
@@ -70,7 +68,7 @@ public class JobRequest implements Runnable {
     public void run() {
         try {
             ControllerLoggingConfig.setupThreadContext();
-            VMInstanceRequest instanceRequest = this.populateAmazonRequest();
+            VMInstanceRequest instanceRequest = this.populateInstanceRequest();
             int machines = 0;
             if(request.getIncrementStrategy().equals(IncrementStrategy.increasing)) {
                 machines = JobVmCalculator.getMachinesForAgent(request.getNumberOfUsers(),
@@ -98,7 +96,7 @@ public class JobRequest implements Runnable {
      */
     private void persistInstances(VMInstanceRequest instanceRequest, List<VMInformation> vmInfo) {
         ControllerLoggingConfig.setupThreadContext();
-        logger.info(new ObjectMessage(Map.of("Message","Created " + vmInfo.size() + " Amazon instances.")));
+        logger.info(new ObjectMessage(Map.of("Message","Created " + vmInfo.size() + " agent instances in " + request.getRegion())));
         VMImageDao dao = new VMImageDao();
         // create a watchdog to monitor these instances
         AgentWatchdog watchDog = new AgentWatchdog(instanceRequest, vmInfo, vmTracker,
@@ -277,18 +275,18 @@ public class JobRequest implements Runnable {
     }
 
     /**
-     * Populate the amazon instance request
-     * 
-     * @return The amazon request
+     * Populate the instance request for this job's region
+     *
+     * @return The instance request
      */
-    private VMInstanceRequest populateAmazonRequest() {
+    private VMInstanceRequest populateInstanceRequest() {
         VMInstanceRequest output = new VMInstanceRequest();
         try {
             output.setImage(VMImageType.AGENT);
             output.setJobId(this.request.getJobId());
             output.setLoggingProfile(this.request.getLoggingProfile());
             output.setStopBehavior(this.request.getStopBehavior());
-            output.setProvider(VMProvider.Amazon);
+            output.setProvider(EnvironmentFactory.providerFor(this.request.getRegion()));
             output.setRegion(this.request.getRegion());
             output.setReportingMode(this.request.getReportingMode());
             return output;
@@ -299,27 +297,11 @@ public class JobRequest implements Runnable {
     }
 
     /**
-     * Get the appropriate environment
-     * 
-     * @return The appropriate environment object
+     * @return the environment that manages agents in this job's region, or null if it can't be created
      */
     private IEnvironmentInstance getEnvironment() {
-        // TODO: Implement logic to handle multiple environments
         try {
-            IEnvironmentInstance environment = null;
-            if (this.request.getProvider() != null) {
-                switch (this.request.getProvider()) {
-                case Amazon:
-                    environment = new AmazonInstance(request.getRegion());
-                    break;
-                case Pharos:
-                    break;
-                }
-            } else {
-                // TODO: Implement logic to determine which environment to use
-                environment = new AmazonInstance(request.getRegion());
-            }
-            return environment;
+            return EnvironmentFactory.forRegion(request.getRegion());
         } catch (Exception ex) {
             logger.error(ex.getMessage(), ex);
             return null;

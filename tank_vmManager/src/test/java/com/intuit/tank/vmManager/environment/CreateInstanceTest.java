@@ -49,19 +49,27 @@ public class CreateInstanceTest {
     }
 
     @Test
-    public void run_pharos_hasNoEnvironment() {
-        CreateInstance createInstance = new CreateInstance(request(VMProvider.Pharos), vmTracker);
+    public void run_regionPicksEnvironment_whateverTheRequestProvider() {
+        // the cloud comes from the region, so a missing or stale provider on the request doesn't matter
+        for (VMProvider provider : new VMProvider[] { null, VMProvider.Pharos }) {
+            VMInstanceRequest request = request(provider);
+            try (MockedConstruction<AmazonInstance> amazon = mockConstruction(AmazonInstance.class,
+                         (mock, ctx) -> assertEquals(VMRegion.US_WEST_2, ctx.arguments().get(0)));
+                 MockedConstruction<VMImageDao> ignored = mockConstruction(VMImageDao.class)) {
+                new CreateInstance(request, vmTracker).run();
 
-        // no Pharos implementation exists, so there is nothing to create instances with
-        assertThrows(NullPointerException.class, createInstance::run);
-        verifyNoInteractions(vmTracker);
+                assertEquals(1, amazon.constructed().size());
+                verify(amazon.constructed().get(0)).create(request);
+            }
+        }
     }
 
     @Test
-    public void run_missingProvider_hasNoEnvironment() {
-        CreateInstance createInstance = new CreateInstance(request(null), vmTracker);
-
-        assertThrows(NullPointerException.class, createInstance::run);
+    public void run_environmentConstructionFails_createsNothing() {
+        try (MockedConstruction<AmazonInstance> ignored = mockConstruction(AmazonInstance.class,
+                (mock, ctx) -> { throw new IllegalStateException("no credentials"); })) {
+            assertDoesNotThrow(() -> new CreateInstance(request(VMProvider.Amazon), vmTracker).run());
+        }
         verifyNoInteractions(vmTracker);
     }
 

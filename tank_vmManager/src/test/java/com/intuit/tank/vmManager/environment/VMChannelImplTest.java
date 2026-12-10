@@ -21,6 +21,7 @@ import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -41,7 +42,8 @@ public class VMChannelImplTest {
 
     @BeforeEach
     void setUp() {
-        vmChannel = new VMChannelImpl();
+        // No recorded regions: every id goes to every configured region
+        vmChannel = new VMChannelImpl(instanceId -> null);
     }
 
     @AfterEach
@@ -228,19 +230,39 @@ public class VMChannelImplTest {
         Set<VMRegion> regions = Set.of(region);
 
         setupTankConfigMock(regions);
-        amazonInstanceMockedConstruction = Mockito.mockConstruction(AmazonInstance.class,
-                (mock, context) -> {
-                    assertEquals(region, context.arguments().get(0), "Constructor called with correct region");
-                });
+        amazonInstanceMockedConstruction = Mockito.mockConstruction(AmazonInstance.class);
 
         vmChannel.terminateInstances(instanceIds);
 
         assertEquals(1, tankConfigMockedConstruction.constructed().size());
-        assertEquals(1, amazonInstanceMockedConstruction.constructed().size());
-        AmazonInstance constructedAmzInstance = amazonInstanceMockedConstruction.constructed().get(0);
+        assertEquals(0, amazonInstanceMockedConstruction.constructed().size(), "Nothing to terminate, so no cloud calls");
+    }
 
-        verify(constructedAmzInstance).killInstances(eq(instanceIds));
-        verify(constructedAmzInstance).killInstances(eq(Collections.emptyList()));
+    @Test
+    void terminateInstances_RecordedRegion_OnlyThatRegion() {
+        setupTankConfigMock(Set.of(VMRegion.US_WEST_2, VMRegion.US_EAST_2, VMRegion.EUROPE));
+        List<VMRegion> capturedRegions = new ArrayList<>();
+        amazonInstanceMockedConstruction = Mockito.mockConstruction(AmazonInstance.class,
+                (mock, context) -> capturedRegions.add((VMRegion) context.arguments().get(0)));
+        VMChannelImpl channel = new VMChannelImpl(Map.of("i-west", VMRegion.US_WEST_2, "i-europe", VMRegion.EUROPE)::get);
+
+        channel.terminateInstances(List.of("i-west", "i-europe"));
+
+        assertEquals(List.of(VMRegion.US_WEST_2, VMRegion.EUROPE), capturedRegions);
+        verify(amazonInstanceMockedConstruction.constructed().get(0)).killInstances(List.of("i-west"));
+        verify(amazonInstanceMockedConstruction.constructed().get(1)).killInstances(List.of("i-europe"));
+    }
+
+    @Test
+    void terminateInstances_UnrecordedRegion_GoesToEveryRegion() {
+        setupTankConfigMock(Set.of(VMRegion.US_WEST_2));
+        amazonInstanceMockedConstruction = Mockito.mockConstruction(AmazonInstance.class);
+        VMChannelImpl channel = new VMChannelImpl(Map.of("i-west", VMRegion.US_WEST_2)::get);
+
+        channel.terminateInstances(List.of("i-west", "i-unknown"));
+
+        assertEquals(1, amazonInstanceMockedConstruction.constructed().size());
+        verify(amazonInstanceMockedConstruction.constructed().get(0)).killInstances(List.of("i-west", "i-unknown"));
     }
 
 
@@ -382,19 +404,25 @@ public class VMChannelImplTest {
         Set<VMRegion> regions = Set.of(region);
 
         setupTankConfigMock(regions);
-        amazonInstanceMockedConstruction = Mockito.mockConstruction(AmazonInstance.class,
-                (mock, context) -> {
-                    assertEquals(region, context.arguments().get(0), "Constructor called with correct region");
-                });
+        amazonInstanceMockedConstruction = Mockito.mockConstruction(AmazonInstance.class);
 
         vmChannel.stopInstances(instanceIds);
 
         assertEquals(1, tankConfigMockedConstruction.constructed().size());
-        assertEquals(1, amazonInstanceMockedConstruction.constructed().size());
-        AmazonInstance constructedAmzInstance = amazonInstanceMockedConstruction.constructed().get(0);
+        assertEquals(0, amazonInstanceMockedConstruction.constructed().size(), "Nothing to stop, so no cloud calls");
+    }
 
-        verify(constructedAmzInstance).stopInstances(eq(instanceIds));
-        verify(constructedAmzInstance).stopInstances(eq(Collections.emptyList()));
+    @Test
+    void stopInstances_RecordedRegion_OnlyThatRegion() {
+        setupTankConfigMock(Set.of(VMRegion.US_WEST_2, VMRegion.US_EAST_2));
+        amazonInstanceMockedConstruction = Mockito.mockConstruction(AmazonInstance.class,
+                (mock, context) -> assertEquals(VMRegion.US_EAST_2, context.arguments().get(0)));
+        VMChannelImpl channel = new VMChannelImpl(Map.of("i-east", VMRegion.US_EAST_2)::get);
+
+        channel.stopInstances(List.of("i-east"));
+
+        assertEquals(1, amazonInstanceMockedConstruction.constructed().size());
+        verify(amazonInstanceMockedConstruction.constructed().get(0)).stopInstances(List.of("i-east"));
     }
 
     @Test
