@@ -64,7 +64,7 @@ import com.intuit.tank.vm.api.enumerated.JobStatus;
 import com.intuit.tank.vm.common.TankConstants;
 import com.intuit.tank.vm.event.JobEvent;
 import com.intuit.tank.vm.settings.TankConfig;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
+import com.intuit.tank.vmManager.environment.EnvironmentFactory;
 import org.apache.logging.log4j.message.ObjectMessage;
 
 /**
@@ -204,8 +204,8 @@ public class VMTrackerImpl implements VMTracker {
                 if (status.getVmStatus() == VMStatus.running
                 		&& (status.getJobStatus() == JobStatus.Completed)
                 		&& !isDevMode()) {
-	                        AmazonInstance amzInstance = new AmazonInstance(status.getVmRegion());
-	                        amzInstance.killInstances(Collections.singletonList(status.getInstanceId()));
+	                        EnvironmentFactory.forRegion(status.getVmRegion())
+	                                .killInstances(Collections.singletonList(status.getInstanceId()));
                 }
             }
             String jobId = status.getJobId();

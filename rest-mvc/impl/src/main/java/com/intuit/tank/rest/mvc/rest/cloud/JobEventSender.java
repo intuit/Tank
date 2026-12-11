@@ -27,7 +27,8 @@ import com.intuit.tank.vm.perfManager.AgentChannel;
 import com.intuit.tank.vm.settings.TankConfig;
 import com.intuit.tank.vm.vmManager.VMTerminator;
 import com.intuit.tank.vm.vmManager.VMTracker;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
+import com.intuit.tank.vmManager.environment.EnvironmentFactory;
+import com.intuit.tank.vmManager.environment.RecordedRegionLookup;
 
 import com.intuit.tank.tracing.Tracing;
 import org.apache.commons.lang3.math.NumberUtils;
@@ -155,9 +156,10 @@ public class JobEventSender {
         agentChannel.killAgents(instanceIds);
 
         if (!vmTracker.isDevMode()) {
-            for (VMRegion region : new TankConfig().getVmManagerConfig().getRegions()) {
-                AmazonInstance amzInstance = new AmazonInstance(region);
-                amzInstance.killInstances(instanceIds);
+            Map<VMRegion, List<String>> byRegion = EnvironmentFactory.groupByRegion(instanceIds,
+                    this::launchedRegion, new TankConfig().getVmManagerConfig().getRegions());
+            for (Map.Entry<VMRegion, List<String>> entry : byRegion.entrySet()) {
+                EnvironmentFactory.forRegion(entry.getKey()).killInstances(entry.getValue());
             }
         }
         String jobId = null;
@@ -178,6 +180,17 @@ public class JobEventSender {
         if (jobId != null) {
             checkJobStatus(jobId);
         }
+    }
+
+    /**
+     * The region an instance was launched in: from its tracked status, else from the vm_instance table, else null.
+     */
+    private VMRegion launchedRegion(String instanceId) {
+        CloudVmStatus status = vmTracker.getStatus(instanceId);
+        if (status != null && status.getVmRegion() != null) {
+            return status.getVmRegion();
+        }
+        return new RecordedRegionLookup().apply(instanceId);
     }
 
     public Set<CloudVmStatusContainer> stopAllJobs() {

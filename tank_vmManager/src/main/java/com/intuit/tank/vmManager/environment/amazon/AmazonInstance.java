@@ -541,7 +541,12 @@ public class AmazonInstance implements IEnvironmentInstance {
         return instanceDescription.getAmi();
     }
 
-    @Override
+    /**
+     * Associate the specified instance with the specified elastic IP, retrying for up to 2 minutes.
+     *
+     * @param latch
+     *            counted down once the association finishes or gives up; null if the caller doesn't wait
+     */
     public void associateAddress(final String instanceId, final Address address, final CountDownLatch latch) {
 
         // Only join the caller's Request.Agents span when the caller waits on the latch; otherwise that span ends
@@ -610,6 +615,7 @@ public class AmazonInstance implements IEnvironmentInstance {
     /**
      * @param instanceIds
      */
+    @Override
     public void stopInstances(List<String> instanceIds) {
         // Filter instanceId list to only instances in the client defined region.
         ec2AsyncClient.describeInstances().whenCompleteAsync(Context.current().wrapConsumer((response, exception) -> {
@@ -659,6 +665,7 @@ public class AmazonInstance implements IEnvironmentInstance {
     /**
      * Running agents this controller launched, identified by the Controller and JobId tags set in buildTags.
      */
+    @Override
     public List<VMInformation> findRunningAgents(String controllerName) {
         List<VMInformation> agents = new ArrayList<>();
         DescribeInstancesRequest.Builder request = DescribeInstancesRequest.builder().filters(
@@ -695,6 +702,7 @@ public class AmazonInstance implements IEnvironmentInstance {
         return agents;
     }
 
+    @Override
     public Optional<String> findDNSName(String instanceId) {
         try {
             Optional<String> dnsName =  ec2AsyncClient.describeInstances().get().reservations().stream()

@@ -13,48 +13,50 @@ package com.intuit.tank.vmManager.environment;
  * #L%
  */
 
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+
+import com.intuit.tank.vm.api.enumerated.VMRegion;
 import com.intuit.tank.vm.settings.TankConfig;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import com.intuit.tank.vm.vmManager.VMKillRequest;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
 
+/**
+ * Terminates the instances in a kill request, each in the region it was launched in.
+ */
 public class KillInstance implements Runnable {
 
     static Logger logger = LogManager.getLogger(KillInstance.class);
 
-    private VMKillRequest request = null;
+    private final VMKillRequest request;
+    private final Function<String, VMRegion> regionLookup;
 
     public KillInstance(VMKillRequest request) {
+        this(request, new RecordedRegionLookup());
+    }
+
+    KillInstance(VMKillRequest request, Function<String, VMRegion> regionLookup) {
         this.request = request;
+        this.regionLookup = regionLookup;
     }
 
     @Override
     public void run() {
-        IEnvironmentInstance environment = this.getEnvironment();
-        if (environment != null) environment.kill(request);
-    }
-
-    /**
-     * Get the appropriate environment
-     * 
-     * @return The appropriate environment object
-     */
-    private IEnvironmentInstance getEnvironment() {
-        IEnvironmentInstance environment = null;
+        List<String> instanceIds = request.getInstances();
+        if (instanceIds == null || instanceIds.isEmpty()) {
+            return;
+        }
         try {
-            switch (this.request.getProvider()) {
-            case Amazon:
-                environment = new AmazonInstance(new TankConfig().getVmManagerConfig().getDefaultRegion());
-                break;
-            case Pharos:
-                break;
+            Map<VMRegion, List<String>> byRegion = EnvironmentFactory.groupByRegion(instanceIds, regionLookup,
+                    new TankConfig().getVmManagerConfig().getRegions());
+            for (Map.Entry<VMRegion, List<String>> entry : byRegion.entrySet()) {
+                EnvironmentFactory.forRegion(entry.getKey()).killInstances(entry.getValue());
             }
-            return environment;
         } catch (Exception ex) {
-            logger.error(ex.getMessage());
-            return null;
+            logger.error("Error killing instances {}: {}", instanceIds, ex.getMessage(), ex);
         }
     }
 }

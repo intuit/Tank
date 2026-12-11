@@ -47,7 +47,8 @@ import com.intuit.tank.vm.settings.TankConfig;
 import com.intuit.tank.vm.settings.VmManagerConfig;
 import com.intuit.tank.vm.vmManager.VMInformation;
 import com.intuit.tank.vm.vmManager.VMInstanceRequest;
-import com.intuit.tank.vmManager.environment.amazon.AmazonInstance;
+import com.intuit.tank.vmManager.environment.EnvironmentFactory;
+import com.intuit.tank.vmManager.environment.IEnvironmentInstance;
 import org.apache.logging.log4j.message.ObjectMessage;
 
 /**
@@ -77,7 +78,7 @@ public class AgentWatchdog implements Runnable {
     private boolean stopped;
     private long startTime;
     private int restartCount;
-    private AmazonInstance amazonInstance;
+    private IEnvironmentInstance environment;
     private int expectedInstanceCount;
     private WsBootstrapCallback wsBootstrapCallback;
 
@@ -94,7 +95,7 @@ public class AgentWatchdog implements Runnable {
 
     public AgentWatchdog(VMInstanceRequest instanceRequest, List<VMInformation> vmInfo, VMTracker vmTracker, WsBootstrapCallback wsBootstrapCallback) {
         this(instanceRequest, vmInfo, vmTracker,
-                new AmazonInstance(instanceRequest.getRegion()),
+                EnvironmentFactory.forRegion(instanceRequest.getRegion()),
                 vmManagerConfig.getWatchdogSleepTime(30 * 1000),  // 30 seconds
                 1000 * 60 * 3, // 3 minutes
                 wsBootstrapCallback
@@ -107,19 +108,20 @@ public class AgentWatchdog implements Runnable {
      * @param instanceRequest
      * @param vmInfo
      * @param vmTracker
-     * @param amazonInstance
+     * @param environment
+     *            the environment that launched these instances, used to kill and relaunch them
      * @param maxWaitForResponse
      */
-    public AgentWatchdog(VMInstanceRequest instanceRequest, List<VMInformation> vmInfo, VMTracker vmTracker, AmazonInstance amazonInstance, long sleepTime, long maxWaitForResponse) {
-        this(instanceRequest, vmInfo, vmTracker, amazonInstance, sleepTime, maxWaitForResponse, null);
+    public AgentWatchdog(VMInstanceRequest instanceRequest, List<VMInformation> vmInfo, VMTracker vmTracker, IEnvironmentInstance environment, long sleepTime, long maxWaitForResponse) {
+        this(instanceRequest, vmInfo, vmTracker, environment, sleepTime, maxWaitForResponse, null);
     }
 
-    public AgentWatchdog(VMInstanceRequest instanceRequest, List<VMInformation> vmInfo, VMTracker vmTracker, AmazonInstance amazonInstance, long sleepTime, long maxWaitForResponse, WsBootstrapCallback wsBootstrapCallback) {
+    public AgentWatchdog(VMInstanceRequest instanceRequest, List<VMInformation> vmInfo, VMTracker vmTracker, IEnvironmentInstance environment, long sleepTime, long maxWaitForResponse, WsBootstrapCallback wsBootstrapCallback) {
         this.instanceRequest = instanceRequest;
         this.vmInfo = vmInfo;
         this.vmTracker = vmTracker;
         this.startTime = System.currentTimeMillis();
-        this.amazonInstance = amazonInstance;
+        this.environment = environment;
         this.wsBootstrapCallback = wsBootstrapCallback;
 
         VmManagerConfig vmManagerConfig = new TankConfig().getVmManagerConfig();
@@ -260,7 +262,7 @@ public class AgentWatchdog implements Runnable {
         // Kill instances first
         List<String> instanceIds = instances.stream()
                 .map(VMInformation::getInstanceId).collect(Collectors.toCollection(() -> new ArrayList<>(instances.size())));
-        amazonInstance.killInstances(instanceIds);
+        environment.killInstances(instanceIds);
         // Set terminated status on the DAO
         VMImageDao dao = new VMImageDao();
         for (VMInformation info : instances) {
@@ -281,7 +283,7 @@ public class AgentWatchdog implements Runnable {
         instanceRequest.setNumberOfInstances(instances.size());
         instances.clear();
         // Create and send instance start request
-        List<VMInformation> newVms = amazonInstance.create(instanceRequest);
+        List<VMInformation> newVms = environment.create(instanceRequest);
         // Add new instances - set to 'starting' status so watchdog waits for actual /v2/agent/ready call
         for (VMInformation newInfo : newVms) {
             vmInfo.add(newInfo);
@@ -370,7 +372,7 @@ public class AgentWatchdog implements Runnable {
                 .collect(Collectors.toList());
         if (!allInstanceIds.isEmpty()) {
             LOG.info(new ObjectMessage(Map.of("Message", "Killing " + allInstanceIds.size() + " instances for job " + jobId)));
-            amazonInstance.killInstances(allInstanceIds);
+            environment.killInstances(allInstanceIds);
         }        
 
         for (VMInformation info : vmInfo) {
