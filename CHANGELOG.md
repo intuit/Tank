@@ -1,3 +1,16 @@
+# 5.2.5 (Fri Dec 11 2026)
+
+#### 🐛 Bug Fix
+
+- refactor: route agent VM operations through an EnvironmentFactory [#602](https://github.com/intuit/Tank/pull/602) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+- fix: use rounded-corner Tank icon for desktop tools [#601](https://github.com/intuit/Tank/pull/601) ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 1
+
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.2.4 (Wed Dec 09 2026)
 
 #### 🐛 Bug Fix
