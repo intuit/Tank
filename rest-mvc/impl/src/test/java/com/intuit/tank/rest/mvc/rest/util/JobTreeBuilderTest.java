@@ -233,6 +233,26 @@ class JobTreeBuilderTest {
     }
 
     @Test
+    void reloadScriptIsForJobsAndAgentsThatStartUsers() {
+        for (String status : List.of("Running", "Paused", "RampPaused")) {
+            assertTrue(JobTreeBuilder.jobActions(status, false, true).reloadScript(), status);
+        }
+        for (String status : List.of("Created", "Queued", "Starting", "Stopped", "Completed", "Aborted")) {
+            assertFalse(JobTreeBuilder.jobActions(status, false, true).reloadScript(), status);
+        }
+        assertFalse(JobTreeBuilder.jobActions("Running", false, false).reloadScript(), "needs control of the job");
+
+        assertTrue(JobTreeBuilder.agentActions("running", "Running", true).reloadScript());
+        // a paused agent's VM is still running
+        assertTrue(JobTreeBuilder.agentActions("running", "Paused", true).reloadScript());
+        assertTrue(JobTreeBuilder.agentActions("rampPaused", "RampPaused", true).reloadScript());
+        for (String status : List.of("starting", "pending", "ready", "stopping", "stopped", "terminated")) {
+            assertFalse(JobTreeBuilder.agentActions(status, "Running", true).reloadScript(), status);
+        }
+        assertFalse(JobTreeBuilder.agentActions("running", "Running", false).reloadScript());
+    }
+
+    @Test
     void agentActionRules() {
         Actions rampPaused = JobTreeBuilder.agentActions("rampPaused", "RampPaused", true);
         assertTrue(rampPaused.resumeRamp());

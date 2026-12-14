@@ -20,6 +20,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -49,6 +51,7 @@ import com.intuit.tank.vm.vmManager.models.VMStatus;
 import com.intuit.tank.dao.DataFileDao;
 import com.intuit.tank.dao.JobInstanceDao;
 import com.intuit.tank.dao.VMImageDao;
+import com.intuit.tank.dao.util.ProjectDaoUtil;
 import com.intuit.tank.project.DataFile;
 import com.intuit.tank.project.JobInstance;
 import com.intuit.tank.project.VMInstance;
@@ -59,6 +62,7 @@ import com.intuit.tank.vm.agent.messages.AgentTestStartData;
 import com.intuit.tank.vm.agent.messages.DataFileRequest;
 import com.intuit.tank.vm.agent.messages.StandaloneAgentRequest;
 import com.intuit.tank.vm.common.AgentCommandAuth;
+import com.intuit.tank.vm.perfManager.AgentReloadResult;
 import com.intuit.tank.vm.perfManager.StandaloneAgentTracker;
 import com.intuit.tank.vm.settings.AgentConfig;
 import com.intuit.tank.vm.settings.TankConfig;
@@ -83,6 +87,8 @@ public class JobManager implements Serializable {
     private static final int MAX_RETRIES = 60;
     private static final String AUTHORIZATION = "Authorization";
     private static final long RETRY_SLEEP = 30 * 1000; // 30 second
+    // an agent downloads and parses the script before it answers a reload
+    private static final long RELOAD_TIMEOUT_MS = 30_000L;
 
     @Inject
     private VMTracker vmTracker;
@@ -482,6 +488,83 @@ public class JobManager implements Serializable {
                     return sendCommand(uri, commandToken(agent.getInstanceId()), 0);
                 })
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Tells agents to fetch the job's script again and waits for each to answer. Unlike the other commands, the
+     * caller needs to know which agents took the new script, so this reports one result per agent.
+     *
+     * @param jobId the job whose stored script the agents fetch
+     * @param instanceIds the agents to tell
+     * @return one result per instanceId, in the same order
+     */
+    public List<AgentReloadResult> reloadScript(String jobId, List<String> instanceIds) {
+        AgentConfig agentConfig = tankConfig != null ? tankConfig.getAgentConfig() : null;
+        boolean wsEnabled = agentConfig != null && agentConfig.isCommandWsEnabled();
+        LOG.info(new ObjectMessage(Map.of("Message", "Sending " + AgentCommand.reload_script + " for job " + jobId
+                + " to " + instanceIds.size() + " agents over " + (wsEnabled ? "WebSocket" : "HTTP"))));
+
+        if (wsEnabled) {
+            // a WebSocket agent cannot call the controller, so the script goes to it over the connection
+            com.intuit.tank.vm.agent.messages.AgentWsCommandSender wsSender = getWsCommandSender();
+            if (wsSender == null) {
+                return instanceIds.stream()
+                        .map(id -> AgentReloadResult.failed(id, "the controller has no WebSocket sender"))
+                        .collect(Collectors.toList());
+            }
+            byte[] script;
+            try {
+                script = Files.readAllBytes(ProjectDaoUtil.getScriptFile(jobId).toPath());
+            } catch (IOException e) {
+                return instanceIds.stream()
+                        .map(id -> AgentReloadResult.failed(id, "the controller could not read the job's script: " + e))
+                        .collect(Collectors.toList());
+            }
+            return instanceIds.parallelStream()
+                    .map(id -> {
+                        String error = wsSender.reloadScript(id, jobId, script, RELOAD_TIMEOUT_MS);
+                        return error == null ? AgentReloadResult.reloaded(id) : AgentReloadResult.failed(id, error);
+                    })
+                    .collect(Collectors.toList());
+        }
+
+        Map<String, AgentData> agents = getAgents(instanceIds).stream()
+                .collect(Collectors.toMap(AgentData::getInstanceId, agent -> agent, (first, second) -> first));
+        return instanceIds.parallelStream()
+                .map(id -> {
+                    AgentData agent = agents.get(id);
+                    return agent != null ? reloadScriptOverHttp(agent)
+                            : AgentReloadResult.failed(id, "the agent could not be found");
+                })
+                .collect(Collectors.toList());
+    }
+
+    private AgentReloadResult reloadScriptOverHttp(AgentData agent) {
+        String instanceId = agent.getInstanceId();
+        URI uri = URI.create(agent.getInstanceUrl() + AgentCommand.reload_script.getPath());
+        HttpRequest request = withCommandToken(HttpRequest.newBuilder(uri), commandToken(instanceId))
+                .timeout(Duration.ofMillis(RELOAD_TIMEOUT_MS))
+                .build();
+        try {
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            int code = response.statusCode();
+            if (code >= 200 && code < 300) {
+                return AgentReloadResult.reloaded(instanceId);
+            }
+            if (code == HttpStatus.SC_NOT_FOUND) {
+                return AgentReloadResult.failed(instanceId, "the agent's version cannot reload a script");
+            }
+            // an agent that turns the script down says why in the body
+            String reason = StringUtils.isNotBlank(response.body()) ? response.body().trim()
+                    : "the agent answered " + code;
+            return AgentReloadResult.failed(instanceId, reason);
+        } catch (IOException e) {
+            LOG.error(new ObjectMessage(Map.of("Message", "Error sending command to url " + uri + ": " + e)), e);
+            return AgentReloadResult.failed(instanceId, "could not reach the agent: " + e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AgentReloadResult.failed(instanceId, "interrupted while waiting for the agent");
+        }
     }
 
     /**

@@ -23,7 +23,9 @@ public enum JobAction {
     PAUSE_RAMP("pause-ramp", true),
     RESUME_RAMP("resume-ramp", true),
     STOP("stop", true),
-    KILL("kill", true);
+    KILL("kill", true),
+    /** Rebuild a running job's script from the project and have its agents start new users on it. */
+    RELOAD_SCRIPT("reload-script", true);
 
     private final String path;
     private final boolean forAgents;

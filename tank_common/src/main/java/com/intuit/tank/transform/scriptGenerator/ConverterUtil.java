@@ -14,6 +14,7 @@ package com.intuit.tank.transform.scriptGenerator;
  */
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -24,6 +25,10 @@ import java.util.stream.Collectors;
 import jakarta.xml.bind.JAXBContext;
 import jakarta.xml.bind.JAXBException;
 import jakarta.xml.bind.Marshaller;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.SAXParserFactory;
+import javax.xml.transform.sax.SAXSource;
+import org.xml.sax.InputSource;
 
 import com.intuit.tank.tracing.Tracing;
 import org.apache.commons.lang3.StringUtils;
@@ -149,6 +154,30 @@ public class ConverterUtil {
                 throw new RuntimeException(e);
             }
         });
+    }
+
+    /**
+     * Reads back a harness script written by {@link #getWorkloadXML(HDWorkload)}.
+     *
+     * @param xml the harness script
+     * @return the workload it describes
+     */
+    public static HDWorkload parseWorkloadXML(String xml) {
+        try {
+            // no DTDs or external entities, as in the agent's WorkloadParser
+            SAXParserFactory spf = SAXParserFactory.newInstance();
+            spf.setNamespaceAware(true);
+            spf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            spf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            spf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            spf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+            spf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            spf.setXIncludeAware(false);
+            SAXSource source = new SAXSource(spf.newSAXParser().getXMLReader(), new InputSource(new StringReader(xml)));
+            return (HDWorkload) JAXB_CONTEXT.createUnmarshaller().unmarshal(source);
+        } catch (Exception e) {
+            throw new RuntimeException("Could not read the harness script: " + e.getMessage(), e);
+        }
     }
 
     private static List<HDScriptGroup> convertScriptGroups(List<ScriptGroup> scriptGroups, StepCounter sc) {

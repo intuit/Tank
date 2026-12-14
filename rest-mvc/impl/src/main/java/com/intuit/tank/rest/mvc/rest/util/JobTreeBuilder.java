@@ -182,7 +182,7 @@ public class JobTreeBuilder {
      */
     public static Actions jobActions(String status, boolean useTwoStep, boolean control) {
         if (!control || status == null || status.isEmpty()) {
-            return new Actions(control, false, false, false, false, false, false, false, false, false);
+            return new Actions(control, false, false, false, false, false, false, false, false, false, false);
         }
         return new Actions(true,
                 status.equals(JobQueueStatus.Created.name()) || status.equals(JobQueueStatus.Queued.name()),
@@ -193,7 +193,8 @@ public class JobTreeBuilder {
                 status.equals(JobQueueStatus.RampPaused.name()),
                 JobStatusHelper.canBeStopped(status),
                 JobStatusHelper.canBeKilled(status),
-                JobStatusHelper.canBeDeleted(status));
+                JobStatusHelper.canBeDeleted(status),
+                canReloadScript(status));
     }
 
     /**
@@ -201,7 +202,7 @@ public class JobTreeBuilder {
      */
     public static Actions agentActions(String vmStatus, String jobStatus, boolean control) {
         if (!control || vmStatus == null || vmStatus.isEmpty()) {
-            return new Actions(control, false, false, false, false, false, false, false, false, false);
+            return new Actions(control, false, false, false, false, false, false, false, false, false, false);
         }
         boolean paused = JobStatus.Paused.name().equals(jobStatus);
         return new Actions(true, false, false,
@@ -211,7 +212,19 @@ public class JobTreeBuilder {
                 vmStatus.equals(VMStatus.rampPaused.name()),
                 JobStatusHelper.canBeStopped(vmStatus),
                 JobStatusHelper.canBeKilled(vmStatus),
-                false);
+                false,
+                canReloadScript(vmStatus));
+    }
+
+    /**
+     * A script can be reloaded while agents are starting users or could start more: the job or agent is running,
+     * or is paused and will carry on.
+     */
+    private static boolean canReloadScript(String status) {
+        return status.equalsIgnoreCase(JobQueueStatus.Running.name())
+                || status.equals(JobQueueStatus.Paused.name())
+                || status.equals(JobQueueStatus.RampPaused.name())
+                || status.equals(VMStatus.rampPaused.name());
     }
 
     private static final class ProjectBuilder {

@@ -257,7 +257,10 @@ public class JobController {
 
     @RequestMapping(value = "/{jobId}/{action}", method = RequestMethod.POST)
     @Operation(description = "Sends an action to a job: start, start-load (two-step jobs), pause, resume, pause-ramp, "
-            + "resume-ramp, stop or kill. Actions are asynchronous", summary = "Control a job")
+            + "resume-ramp, stop, kill or reload-script. Actions are asynchronous, except reload-script, which rebuilds "
+            + "a running job's script from the project, waits for the agents to fetch it and reports the outcome in "
+            + "message; users the agents start afterwards run the new script. It answers 409 if the project's test "
+            + "plans, their order or their user percentages have changed since the job was queued", summary = "Control a job")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Action sent; returns the job's status"),
             @ApiResponse(responseCode = "400", description = "Unknown action", content = @Content),
@@ -272,7 +275,7 @@ public class JobController {
     }
 
     @RequestMapping(value = "/instances/{instanceId}/{action}", method = RequestMethod.POST)
-    @Operation(description = "Sends an action to one agent of a job: pause, resume, pause-ramp, resume-ramp, stop or kill",
+    @Operation(description = "Sends an action to one agent of a job: pause, resume, pause-ramp, resume-ramp, stop, kill or reload-script",
             summary = "Control an agent")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Action sent; returns the agent's status"),

@@ -41,6 +41,14 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import com.intuit.tank.harness.data.HDTestPlan;
+import com.intuit.tank.vm.api.enumerated.JobLifecycleEvent;
+import com.intuit.tank.vm.perfManager.AgentReloadResult;
 import java.lang.reflect.Method;
 import java.util.*;
 
@@ -99,6 +107,146 @@ public class JobEventSenderTest {
                 new Date(),
                 null
         );
+    }
+
+    // script reload
+
+    @TempDir
+    Path scripts;
+
+    private static HDWorkload workload(int mainPercentage, int groupsInMain) {
+        HDWorkload workload = new HDWorkload();
+        workload.setName("Checkout");
+        HDTestPlan main = new HDTestPlan("Main", mainPercentage, new ArrayList<>());
+        for (int i = 0; i < groupsInMain; i++) {
+            main.getGroup().add(new com.intuit.tank.harness.data.HDScriptGroup());
+        }
+        workload.getPlans().add(main);
+        workload.getPlans().add(new HDTestPlan("Admin", 100 - mainPercentage, new ArrayList<>()));
+        return workload;
+    }
+
+    /**
+     * Runs a reload of job 123, whose stored script is {@code running} and whose project now converts to
+     * {@code current}. The script file is a real one, so the test sees what was stored.
+     */
+    private List<AgentReloadResult> reload(HDWorkload running, HDWorkload current, boolean forAgent) throws Exception {
+        Path stored = scripts.resolve("123");
+        Files.writeString(stored, ConverterUtil.getWorkloadXML(running), StandardCharsets.UTF_8);
+        JobInstance job = new JobInstance();
+        job.setId(123);
+        job.setStatus(JobQueueStatus.Running);
+        try (MockedConstruction<JobInstanceDao> daos = Mockito.mockConstruction(JobInstanceDao.class,
+                     (mock, context) -> when(mock.findById(123)).thenReturn(job));
+             MockedConstruction<WorkloadDao> workloadDaos = Mockito.mockConstruction(WorkloadDao.class,
+                     (mock, context) -> when(mock.findById(anyInt())).thenReturn(mock(Workload.class)));
+             MockedStatic<ProjectDaoUtil> projectDaoUtil = Mockito.mockStatic(ProjectDaoUtil.class);
+             MockedStatic<ConverterUtil> converterUtil = Mockito.mockStatic(ConverterUtil.class, CALLS_REAL_METHODS)) {
+            projectDaoUtil.when(() -> ProjectDaoUtil.getScriptFile("123")).thenReturn(stored.toFile());
+            projectDaoUtil.when(() -> ProjectDaoUtil.storeScriptFile(eq("123"), anyString()))
+                    .thenAnswer(inv -> Files.writeString(stored, inv.getArgument(1), StandardCharsets.UTF_8));
+            converterUtil.when(() -> ConverterUtil.convertWorkload(any(Workload.class), any(JobInstance.class)))
+                    .thenReturn(current);
+            return forAgent ? jobEventSender.reloadScriptForAgent("i-1") : jobEventSender.reloadScriptForJob("123");
+        }
+    }
+
+    private String storedScript() throws Exception {
+        return Files.readString(scripts.resolve("123"), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    @DisplayName("reloadScriptForJob stores the project's script and tells the agents that start users")
+    void reloadScriptForJob_storesAndTellsRunningAgents() throws Exception {
+        container.getStatuses().add(createStatus("i-1", JobStatus.Running, VMStatus.running));
+        container.getStatuses().add(createStatus("i-2", JobStatus.RampPaused, VMStatus.rampPaused));
+        container.getStatuses().add(createStatus("i-3", JobStatus.Stopped, VMStatus.stopped));
+        container.getStatuses().add(createStatus("i-4", JobStatus.Starting, VMStatus.starting));
+        when(vmTracker.getVmStatusForJob("123")).thenReturn(container);
+        List<AgentReloadResult> answers = List.of(AgentReloadResult.reloaded("i-1"),
+                AgentReloadResult.failed("i-2", "could not reach the agent"));
+        HDWorkload current = workload(70, 3);
+        // the script is stored by the time the agents are told to fetch it
+        when(agentChannel.reloadScript(eq("123"), anyList())).thenAnswer(inv -> {
+            assertEquals(ConverterUtil.getWorkloadXML(current), storedScript());
+            return answers;
+        });
+
+        List<AgentReloadResult> results = reload(workload(70, 1), current, false);
+
+        assertSame(answers, results);
+        verify(agentChannel).reloadScript("123", List.of("i-1", "i-2"));
+        ArgumentCaptor<JobEvent> event = ArgumentCaptor.forClass(JobEvent.class);
+        verify(jobEventProducer).fire(event.capture());
+        assertEquals(JobLifecycleEvent.SCRIPT_RELOADED, event.getValue().getEvent());
+        assertEquals("123", event.getValue().getJobId());
+    }
+
+    @Test
+    @DisplayName("reloadScriptForJob turns down a project whose test plans changed, leaving the stored script")
+    void reloadScriptForJob_rejectsALayoutChange() throws Exception {
+        container.getStatuses().add(createStatus("i-1", JobStatus.Running, VMStatus.running));
+        when(vmTracker.getVmStatusForJob("123")).thenReturn(container);
+        HDWorkload running = workload(70, 1);
+
+        JobEventSender.ScriptReloadRejectedException thrown = assertThrows(
+                JobEventSender.ScriptReloadRejectedException.class, () -> reload(running, workload(60, 1), false));
+
+        assertTrue(thrown.getMessage().contains("test plan 'Main' changed from 70% to 60% of the users"),
+                thrown.getMessage());
+        assertEquals(ConverterUtil.getWorkloadXML(running), storedScript());
+        verifyNoInteractions(agentChannel, jobEventProducer);
+    }
+
+    @Test
+    @DisplayName("reloadScriptForJob needs an agent that is running the job")
+    void reloadScriptForJob_needsRunningAgents() throws Exception {
+        container.getStatuses().add(createStatus("i-1", JobStatus.Stopped, VMStatus.stopped));
+        when(vmTracker.getVmStatusForJob("123")).thenReturn(container);
+        HDWorkload running = workload(70, 1);
+
+        assertThrows(JobEventSender.ScriptReloadRejectedException.class, () -> reload(running, workload(70, 2), false));
+
+        assertEquals(ConverterUtil.getWorkloadXML(running), storedScript());
+        verifyNoInteractions(agentChannel, jobEventProducer);
+    }
+
+    @Test
+    @DisplayName("reloadScriptForJob fires no event when no agent took the script")
+    void reloadScriptForJob_noEventWhenNoAgentReloaded() throws Exception {
+        container.getStatuses().add(createStatus("i-1", JobStatus.Running, VMStatus.running));
+        when(vmTracker.getVmStatusForJob("123")).thenReturn(container);
+        when(agentChannel.reloadScript(eq("123"), anyList()))
+                .thenReturn(List.of(AgentReloadResult.failed("i-1", "could not reach the agent")));
+
+        List<AgentReloadResult> results = reload(workload(70, 1), workload(70, 2), false);
+
+        assertFalse(results.get(0).ok());
+        verifyNoInteractions(jobEventProducer);
+    }
+
+    @Test
+    @DisplayName("reloadScriptForAgent tells that agent only, for the job it is running")
+    void reloadScriptForAgent_tellsOneAgent() throws Exception {
+        when(vmTracker.getStatus("i-1")).thenReturn(createStatus("i-1", JobStatus.Running, VMStatus.running));
+        when(agentChannel.reloadScript("123", List.of("i-1"))).thenReturn(List.of(AgentReloadResult.reloaded("i-1")));
+        HDWorkload current = workload(70, 2);
+
+        List<AgentReloadResult> results = reload(workload(70, 1), current, true);
+
+        assertTrue(results.get(0).ok());
+        assertEquals(ConverterUtil.getWorkloadXML(current), storedScript());
+        verify(jobEventProducer).fire(any(JobEvent.class));
+    }
+
+    @Test
+    @DisplayName("reloadScriptForAgent turns down an agent the controller does not know")
+    void reloadScriptForAgent_unknownAgent() {
+        when(vmTracker.getStatus("i-9")).thenReturn(null);
+
+        assertThrows(JobEventSender.ScriptReloadRejectedException.class,
+                () -> jobEventSender.reloadScriptForAgent("i-9"));
+        verifyNoInteractions(agentChannel);
     }
 
     /**

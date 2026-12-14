@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 public class TestPlanStarter implements Runnable {
 
@@ -53,6 +54,8 @@ public class TestPlanStarter implements Runnable {
 
     private final Object httpClient;
     private final HDTestPlan plan;
+    // the plan new users run; a script reload changes what it returns
+    private final Supplier<HDTestPlan> currentPlan;
     private final int numThreads;
     private final String tankHttpClientClass;
     private final String threadGroupName;
@@ -67,9 +70,18 @@ public class TestPlanStarter implements Runnable {
     private volatile boolean done = false;
 
     public TestPlanStarter(Object httpClient, HDTestPlan plan, int numThreads, String tankHttpClientClass, String threadGroupName, AgentRunData agentRunData) {
+        this(httpClient, plan, () -> plan, numThreads, tankHttpClientClass, threadGroupName, agentRunData);
+    }
+
+    /**
+     * @param plan the plan the test starts with; it sets how many users this starter runs
+     * @param currentPlan gives the plan each new user runs, so a reloaded script reaches users started after it
+     */
+    public TestPlanStarter(Object httpClient, HDTestPlan plan, Supplier<HDTestPlan> currentPlan, int numThreads, String tankHttpClientClass, String threadGroupName, AgentRunData agentRunData) {
         super();
         this.httpClient = httpClient;
         this.plan = plan;
+        this.currentPlan = currentPlan;
         this.tankHttpClientClass = tankHttpClientClass;
         this.numThreads = (int) Math.max(1, Math.floor(numThreads * (plan.getUserPercentage() / 100D)));
         this.threadGroupName = threadGroupName;
@@ -458,7 +470,7 @@ public class TestPlanStarter implements Runnable {
     }
 
     private void createThread(Object httpClient, int threadNumber) {
-        TestPlanRunner session = new TestPlanRunner(httpClient, plan, threadNumber, tankHttpClientClass);
+        TestPlanRunner session = new TestPlanRunner(httpClient, currentPlan.get(), threadNumber, tankHttpClientClass);
         activeRunnerThreads.incrementAndGet();
         Runnable runner = () -> {
             try {

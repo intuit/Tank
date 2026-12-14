@@ -36,6 +36,17 @@ public interface AgentWsCommandSender {
         return true;
     }
 
+    /**
+     * Sends a new version of the job's script to an agent that is running the job and tells it to use it for the
+     * users it starts from then on.
+     *
+     * @param script the harness script
+     * @return null when the agent took the script, else why it did not
+     */
+    default String reloadScript(String instanceId, String jobId, byte[] script, long ackTimeoutMillis) {
+        return "this controller's WebSocket transport cannot send a script to a running agent";
+    }
+
     default String getWsState(String instanceId) {
         return null;
     }
