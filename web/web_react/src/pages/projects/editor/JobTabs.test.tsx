@@ -37,7 +37,7 @@ const RUNNING_JOB: Schemas['JobNode'] = {
   tps: 42,
   failures: { total: 3 },
   useTwoStep: false,
-  actions: { ...NONE, pauseRamp: true, stop: true, kill: true },
+  actions: { ...NONE, pauseRamp: true, stop: true, kill: true, reloadScript: true },
   agents: [
     {
       instanceId: 'i-0abc',
@@ -47,7 +47,7 @@ const RUNNING_JOB: Schemas['JobNode'] = {
       totalUsers: 100,
       tps: 42,
       wsState: 'connected',
-      actions: { ...NONE, stop: true, kill: true },
+      actions: { ...NONE, stop: true, kill: true, reloadScript: true },
     },
     { instanceId: 'i-0def', region: 'US West (Oregon)', status: 'starting', actions: { ...NONE } },
   ],
@@ -119,6 +119,88 @@ describe('job queue tab', () => {
     expect(calls('POST /v2/jobs/12/kill')).toHaveLength(0);
     await userEvent.click(within(dialog).getByRole('button', { name: 'Kill' }));
     await waitFor(() => expect(calls('POST /v2/jobs/12/kill')).toHaveLength(1));
+  });
+
+  it('reloads the script of a running job once confirmed, and says what the agents did', async () => {
+    const message = 'Script reloaded on 2 agents. Users started from now on run the new version';
+    const { calls } = await openTab(
+      'Job queue',
+      queueHandlers({
+        'POST /v2/jobs/12/reload-script': () => ({
+          status: 200,
+          body: { id: '12', action: 'reload-script', status: 'Running', message },
+        }),
+      }),
+    );
+    // a job that has not started has no script to replace
+    await screen.findByRole('button', { name: 'Run Checkout load 2' });
+    expect(screen.queryByRole('button', { name: 'Reload script Checkout load 2' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reload script Checkout load 1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reload the script of a job' });
+    expect(within(dialog).getByText(/users already running finish on the old one/)).toBeInTheDocument();
+    expect(calls('POST /v2/jobs/12/reload-script')).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Reload script' }));
+
+    await waitFor(() => expect(calls('POST /v2/jobs/12/reload-script')).toHaveLength(1));
+    expect(await screen.findByText('Script reloaded')).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
+  });
+
+  it('leaves the script alone when the reload is cancelled', async () => {
+    const { calls } = await openTab('Job queue', queueHandlers());
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload script Checkout load 1' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reload the script of a job' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(calls('POST /v2/jobs/12/reload-script')).toHaveLength(0);
+  });
+
+  it('says why a script was not reloaded', async () => {
+    const message =
+      "The project's scripts no longer fit the running job: test plan 'Main' changed from 70% to 60% of the users";
+    await openTab(
+      'Job queue',
+      queueHandlers({ 'POST /v2/jobs/12/reload-script': () => ({ status: 409, body: { message } }) }),
+    );
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload script Checkout load 1' }));
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Reload the script of a job' })).getByRole('button', {
+        name: 'Reload script',
+      }),
+    );
+
+    expect(await screen.findByText('Script not reloaded')).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
+  });
+
+  it('reloads the script on a single agent', async () => {
+    const { calls } = await openTab(
+      'Job queue',
+      queueHandlers({
+        'POST /v2/jobs/instances/i-0abc/reload-script': () => ({
+          status: 200,
+          body: { id: 'i-0abc', action: 'reload-script', status: 'running', message: 'Script reloaded on 1 agent' },
+        }),
+      }),
+    );
+    await screen.findByRole('button', { name: 'Checkout load 1' });
+    await userEvent.click(screen.getAllByRole('button', { name: /toggle|expand/i })[0]!);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Reload script i-0abc' }));
+    // an agent that is still starting has no users to start on a new script
+    expect(screen.queryByRole('button', { name: 'Reload script i-0def' })).not.toBeInTheDocument();
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Reload the script of an agent' })).getByRole('button', {
+        name: 'Reload script',
+      }),
+    );
+
+    await waitFor(() => expect(calls('POST /v2/jobs/instances/i-0abc/reload-script')).toHaveLength(1));
+    expect(await screen.findByText('Script reloaded on 1 agent')).toBeInTheDocument();
   });
 
   it('controls a single agent', async () => {

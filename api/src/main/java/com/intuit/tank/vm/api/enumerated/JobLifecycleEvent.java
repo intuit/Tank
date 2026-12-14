@@ -43,7 +43,8 @@ public enum JobLifecycleEvent {
     AGENT_RESTARTED("Agents Restarted"),
 
     RAMP_PAUSED("Ramp Paused"),
-    RAMP_RESUMED("Ramp Resumed")
+    RAMP_RESUMED("Ramp Resumed"),
+    SCRIPT_RELOADED("Script Reloaded")
     // RAMP_COMPLETE("Ramp Completed")
     ;
 

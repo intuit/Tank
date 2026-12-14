@@ -18,6 +18,9 @@ package com.intuit.tank.dao.util;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.charset.StandardCharsets;
 
 import org.apache.commons.io.FileUtils;
@@ -62,14 +65,23 @@ public class ProjectDaoUtil {
     }
 
     /**
-     * 
+     * Stores a job's harness script. The file is replaced in one move, so an agent downloading it while a running
+     * job's script is reloaded gets the old file or the new one, never part of each.
+     *
      * @param jobId
      * @param scriptString
      */
     public static void storeScriptFile(String jobId, String scriptString) {
         try {
             File file = createScriptFile(jobId);
-            FileUtils.writeStringToFile(file, scriptString, StandardCharsets.UTF_8);
+            File part = new File(file.getParentFile(), file.getName() + ".part");
+            FileUtils.writeStringToFile(part, scriptString, StandardCharsets.UTF_8);
+            try {
+                Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (IOException e) {
             LOG.error("Erorr writing file: " + e, e);
             throw new RuntimeException(e);

@@ -16,6 +16,7 @@ package com.intuit.tank.harness;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -24,6 +25,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.text.DateFormat;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
@@ -72,6 +77,9 @@ public class APITestHarness {
     private static final String REMOVED_HTTPCLIENT3_CLASS = "com.intuit.tank.httpclient3.TankHttpClient3";
     private static final String HTTPCLIENT5_CLASS = "com.intuit.tank.httpclient5.TankHttpClient5";
     private static final int[] FIBONACCI = new int[] { 1, 1, 2, 3, 5, 8, 13 };
+    private static final String SCRIPT_FILE = "script.xml";
+    // the controller waits 30 seconds for an agent to answer a reload
+    private static final Duration RELOAD_DOWNLOAD_TIMEOUT = Duration.ofSeconds(20);
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     public static final int POLL_INTERVAL = 15000;
 
@@ -90,7 +98,8 @@ public class APITestHarness {
 
     private boolean logTiming = true;
     private boolean isLocal = true;
-    private boolean started = false;
+    // read by the command threads that ask for a script reload
+    private volatile boolean started = false;
     private AgentCommand cmd = AgentCommand.run;
     private ArrayList<Thread> sessionThreads = new ArrayList<>();
     private CountDownLatch doneSignal;
@@ -107,6 +116,9 @@ public class APITestHarness {
     private ResultsReporter resultsReporter;
     private String tankHttpClientClass;
     private volatile AgentCommandWebSocketServer commandWebSocketServer;
+    // where the script came from, kept so a reload can fetch it again
+    private volatile String scriptUrl;
+    private volatile String controllerToken;
 
     private Date send = new Date();
     private final Object sendLock = new Object();
@@ -319,7 +331,7 @@ public class APITestHarness {
                 tankConfig = new TankConfig();
                 applyStartData(startData);
                 ThreadContext.put("workloadType", agentRunData.getIncrementStrategy().getDisplay());
-                loadScriptFromLocalFile("script.xml");
+                loadScriptFromLocalFile(SCRIPT_FILE);
                 wsServer.markInitialBootstrapReady();
 
                 Thread thread = new Thread(new StartedChecker());
@@ -392,6 +404,8 @@ public class APITestHarness {
                 }
             }
             writeXmlToFile(startData.getScriptUrl(), token);
+            scriptUrl = startData.getScriptUrl();
+            controllerToken = token;
             applyStartData(startData);
 
             ThreadContext.put("workloadType", agentRunData.getIncrementStrategy().getDisplay());
@@ -447,7 +461,7 @@ public class APITestHarness {
     public void writeXmlToFile(String scriptUrl, String token) {
         HttpRequest request = HttpRequest.newBuilder().uri(URI.create(scriptUrl))
                 .headers("Accept-Encoding", "gzip", "Authorization", "bearer "+token).build();
-        File script = new File("script.xml");
+        File script = new File(SCRIPT_FILE);
         int retryCount = 0;
         while (true) {
             try {
@@ -475,6 +489,62 @@ public class APITestHarness {
                     throw new RuntimeException(e);
                 }
             } catch (InterruptedException ignored) {}
+        }
+    }
+
+    /**
+     * Fetches the job's script again and makes it the one new users run. Users that are already running finish on the
+     * script they started with.
+     *
+     * @throws IllegalStateException
+     *             if the agent is not running a test, or has no controller to fetch the script from
+     * @throws IllegalArgumentException
+     *             if the new script's test plans do not line up with the running ones
+     */
+    public void reloadScript() {
+        if (!started || cmd == AgentCommand.stop || cmd == AgentCommand.kill) {
+            throw new IllegalStateException("The agent is not running a test");
+        }
+        File script = new File(SCRIPT_FILE);
+        String url = scriptUrl;
+        try {
+            if (commandWebSocketServer != null) {
+                // the controller pushed the new file over the WebSocket before sending the command
+                TestPlanSingleton.getInstance().reloadTestPlanXML(FileUtils.readFileToString(script, "UTF-8"));
+            } else if (url != null) {
+                String scriptXML = downloadScript(url, controllerToken);
+                TestPlanSingleton.getInstance().reloadTestPlanXML(scriptXML);
+                // keep the copy on disk in step, replacing it in one move
+                File part = new File(script.getAbsolutePath() + ".part");
+                FileUtils.writeStringToFile(part, scriptXML, "UTF-8");
+                Files.move(part.toPath(), script.getAbsoluteFile().toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } else {
+                throw new IllegalStateException("The agent did not get its script from a controller");
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not fetch the new script: " + e.getMessage(), e);
+        }
+        LOG.info(LogUtil.getLogMessage("Script reloaded; users started from now on run the new version"));
+    }
+
+    private String downloadScript(String url, String token) throws IOException {
+        HttpRequest request = HttpRequest.newBuilder().uri(URI.create(url))
+                .timeout(RELOAD_DOWNLOAD_TIMEOUT)
+                .headers("Accept-Encoding", "gzip", "Authorization", "bearer " + token).build();
+        try {
+            HttpResponse<InputStream> response = client.send(request, BodyHandlers.ofInputStream());
+            try (InputStream stream =
+                         ("gzip".equals(response.headers().firstValue("Content-Encoding").orElse("")))
+                                 ? new GZIPInputStream(response.body())
+                                 : response.body()) {
+                if (response.statusCode() != 200) {
+                    throw new IOException("the controller answered " + response.statusCode() + " for " + url);
+                }
+                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted while downloading " + url, e);
         }
     }
 
@@ -620,7 +690,11 @@ public class APITestHarness {
                 if (plan.getUserPercentage() > 0) {
                     plan.setVariables(hdWorkload.getVariables());
                     String threadGroupName = "Test Plan Runner Group: " + plan.getTestPlanName();
-                    TestPlanStarter starter = new TestPlanStarter(httpClient, plan, agentRunData.getNumUsers(), tankHttpClientClass, threadGroupName, agentRunData);
+                    // each new user asks for the plan again, so a reloaded script reaches users started after it
+                    int planIndex = hdWorkload.getPlans().indexOf(plan);
+                    TestPlanStarter starter = new TestPlanStarter(httpClient, plan,
+                            () -> TestPlanSingleton.getInstance().getPlan(planIndex, plan),
+                            agentRunData.getNumUsers(), tankHttpClientClass, threadGroupName, agentRunData);
                     testPlans.add(starter);
                     LOG.info(LogUtil.getLogMessage("Users for Test Plan " + plan.getTestPlanName() + " at "
                             + plan.getUserPercentage()

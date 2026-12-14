@@ -113,6 +113,37 @@ public class HDWorkload {
         return plans;
     }
 
+    /**
+     * Says whether another version of this workload can take its place while agents are running it. Agents size one
+     * group of users per test plan when the test starts, so the test plans, their order, their share of the users and
+     * the HTTP client have to stay as they are; what the plans run is free to change.
+     *
+     * @param replacement
+     *            the workload that would replace this one
+     * @return what differs, in words a user can act on, or null when the replacement fits
+     */
+    public String layoutDifference(HDWorkload replacement) {
+        if (!java.util.Objects.equals(tankHttpClientClass, replacement.tankHttpClientClass)) {
+            return "the HTTP client changed from " + tankHttpClientClass + " to " + replacement.tankHttpClientClass;
+        }
+        if (plans.size() != replacement.plans.size()) {
+            return "the number of test plans changed from " + plans.size() + " to " + replacement.plans.size();
+        }
+        for (int i = 0; i < plans.size(); i++) {
+            HDTestPlan was = plans.get(i);
+            HDTestPlan is = replacement.plans.get(i);
+            if (!java.util.Objects.equals(was.getTestPlanName(), is.getTestPlanName())) {
+                return "test plan " + (i + 1) + " changed from '" + was.getTestPlanName() + "' to '"
+                        + is.getTestPlanName() + "'";
+            }
+            if (was.getUserPercentage() != is.getUserPercentage()) {
+                return "test plan '" + was.getTestPlanName() + "' changed from " + was.getUserPercentage() + "% to "
+                        + is.getUserPercentage() + "% of the users";
+            }
+        }
+        return null;
+    }
+
     @Override
     public boolean equals(Object obj) {
         if (!(obj instanceof HDWorkload)) {

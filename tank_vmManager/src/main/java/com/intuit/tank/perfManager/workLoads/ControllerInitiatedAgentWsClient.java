@@ -9,6 +9,7 @@ import com.intuit.tank.vm.agent.messages.AgentWsCommandSender;
 import com.intuit.tank.vm.agent.messages.AgentWsEnvelope;
 import com.intuit.tank.vm.agent.messages.AgentWsEnvelope.AckStatus;
 import com.intuit.tank.vm.agent.messages.DataFileRequest;
+import com.intuit.tank.vm.api.enumerated.AgentCommand;
 import com.intuit.tank.vm.api.enumerated.JobStatus;
 import com.intuit.tank.vm.settings.TankConfig;
 import com.intuit.tank.vm.vmManager.VMTerminator;
@@ -368,6 +369,48 @@ public class ControllerInitiatedAgentWsClient implements AgentWsCommandSender {
             return false;
         } finally {
             pendingAcks.remove(commandId);
+        }
+    }
+
+    @Override
+    public String reloadScript(String instanceId, String jobId, byte[] script, long ackTimeoutMillis) {
+        SessionContext context = sessions.get(instanceId);
+        if (context == null || !context.isOpen()) {
+            return "no WebSocket connection to the agent";
+        }
+        // sendFile keeps its chunk window on the connection, so one transfer at a time
+        synchronized (context) {
+            try {
+                sendFile(context, instanceId, jobId, new TransferFile("script", SCRIPT_FILE_NAME, script, false),
+                        DEFAULT_CHUNK_BYTES, 0L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "interrupted while sending the script";
+            } catch (IOException | RuntimeException e) {
+                return "could not send the script: " + e.getMessage();
+            }
+
+            String commandId = UUID.randomUUID().toString();
+            CompletableFuture<AgentWsEnvelope> ackFuture = new CompletableFuture<>();
+            pendingAcks.put(commandId, ackFuture);
+            try {
+                sendEnvelope(context, AgentWsEnvelope.command(commandId, instanceId, jobId,
+                        AgentCommand.reload_script.name()));
+                AgentWsEnvelope ack = ackFuture.get(ackTimeoutMillis, TimeUnit.MILLISECONDS);
+                if (ack.getStatus() == AckStatus.ok) {
+                    return null;
+                }
+                return ack.getError() != null ? ack.getError() : "the agent answered " + ack.getStatus();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "interrupted while waiting for the agent";
+            } catch (java.util.concurrent.TimeoutException e) {
+                return "the agent did not answer within " + ackTimeoutMillis + " ms";
+            } catch (Exception e) {
+                return "could not send the reload command: " + e.getMessage();
+            } finally {
+                pendingAcks.remove(commandId);
+            }
         }
     }
 

@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.BindException;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 
 import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpExchange;
@@ -110,15 +111,28 @@ public class CommandListener {
                 } catch (UnsupportedOperationException ignored) {
                     response = "Not Found";
                     code = 404;
+                } catch (RuntimeException e) {
+                    if (!path.startsWith(AgentCommand.reload_script.getPath())) {
+                        throw e;
+                    }
+                    // a script reload reports its outcome: 409 when the agent turned the script down, 500 when
+                    // it could not fetch it. The controller shows the reason to the user
+                    boolean turnedDown = e instanceof IllegalStateException || e instanceof IllegalArgumentException;
+                    if (!turnedDown) {
+                        LOG.error(LogUtil.getLogMessage("Command " + path + " failed: " + e), e);
+                    }
+                    response = String.valueOf(e.getMessage());
+                    code = turnedDown ? 409 : 500;
                 }
                 LOG.info(LogUtil.getLogMessage(response));
             }
 
+            byte[] body = response.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set(HTTP.CONTENT_TYPE, "text/plain");
             exchange.getResponseHeaders().set(HTTP.SERVER_HEADER,"Intuit Tank Agent/4.0.0");
-            exchange.sendResponseHeaders(code, response.length());
+            exchange.sendResponseHeaders(code, body.length);
             OutputStream os = exchange.getResponseBody();
-            os.write(response.getBytes());
+            os.write(body);
             os.close();
             exchange.close();
         } catch (IOException e) {
@@ -157,6 +171,11 @@ public class CommandListener {
             executeCommand(AgentCommand.resume_ramp);
             return "Received command " + path + ", Resume Test JobId=" + APITestHarness.getInstance().getAgentRunData().getJobId();
         }
+        if (path.startsWith(AgentCommand.reload_script.getPath())) {
+            // done before replying, so the controller learns whether the new script was taken
+            executeCommand(AgentCommand.reload_script);
+            return "Received command " + path + ", Reloaded script for Test JobId=" + APITestHarness.getInstance().getAgentRunData().getJobId();
+        }
         // the path used to be spelled /staus; keep answering there for callers that still use it
         if (path.startsWith(AgentCommand.status.getPath()) || path.startsWith(LEGACY_STATUS_PATH)) {
             return APITestHarness.getInstance().getStatus().toString();
@@ -179,6 +198,7 @@ public class CommandListener {
             case "pause_ramp" -> executeCommand(AgentCommand.pause_ramp);
             case "resume_ramp", "resume" -> executeCommand(AgentCommand.resume_ramp);
             case "status" -> executeCommand(AgentCommand.status);
+            case "reload_script" -> executeCommand(AgentCommand.reload_script);
             default -> throw new UnsupportedOperationException("Unknown command: " + command);
         }
     }
@@ -191,6 +211,7 @@ public class CommandListener {
             case pause -> APITestHarness.getInstance().setCommand(AgentCommand.pause);
             case pause_ramp -> APITestHarness.getInstance().setCommand(AgentCommand.pause_ramp);
             case resume_ramp -> APITestHarness.getInstance().setCommand(AgentCommand.resume_ramp);
+            case reload_script -> APITestHarness.getInstance().reloadScript();
             case status -> {
                 // reporting status must not change what the agent is doing
             }

@@ -104,6 +104,103 @@ public class JobManagerTest {
     }
 
     @Test
+    public void testReloadScriptOverHttpReportsWhatEachAgentAnswered() throws Exception {
+        java.util.List<String> authorizations = new java.util.concurrent.CopyOnWriteArrayList<>();
+        com.sun.net.httpserver.HttpServer agents = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        // three agents behind one server: one reloads, one turns the script down, one is too old to know the command
+        agents.createContext("/ok/reload_script", exchange -> {
+            authorizations.add(String.valueOf(exchange.getRequestHeaders().getFirst("Authorization")));
+            answer(exchange, 202, "Received command /reload_script");
+        });
+        agents.createContext("/rejects/reload_script", exchange ->
+                answer(exchange, 409, "The new script does not fit the running test: test plan 1 changed\n"));
+        agents.createContext("/old", exchange -> answer(exchange, 404, "Not Found"));
+        agents.start();
+        try {
+            String base = "http://127.0.0.1:" + agents.getAddress().getPort();
+            JobManager fixture = new JobManager();
+            // seedJobInfoCache replaces the cache, so gather each agent's entry and put them back together
+            Field cacheField = JobManager.class.getDeclaredField("jobInfoMapLocalCache");
+            cacheField.setAccessible(true);
+            Map<String, Object> registered = new HashMap<>();
+            String[][] agentUrls = { { "42", "i-ok", base + "/ok" }, { "43", "i-rejects", base + "/rejects" },
+                    { "44", "i-old", base + "/old" }, { "45", "i-down", "http://127.0.0.1:1" } };
+            for (String[] agent : agentUrls) {
+                seedJobInfoCache(fixture, agent[0], agent[1], agent[2]);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> seeded = (Map<String, Object>) cacheField.get(fixture);
+                registered.putAll(seeded);
+            }
+            setField(fixture, "jobInfoMapLocalCache", registered);
+
+            List<com.intuit.tank.vm.perfManager.AgentReloadResult> results =
+                    fixture.reloadScript("42", List.of("i-ok", "i-rejects", "i-old", "i-down", ""));
+
+            assertEquals(5, results.size());
+            assertEquals(com.intuit.tank.vm.perfManager.AgentReloadResult.reloaded("i-ok"), results.get(0));
+            assertEquals(com.intuit.tank.vm.perfManager.AgentReloadResult.failed("i-rejects",
+                    "The new script does not fit the running test: test plan 1 changed"), results.get(1));
+            assertEquals(com.intuit.tank.vm.perfManager.AgentReloadResult.failed("i-old",
+                    "the agent's version cannot reload a script"), results.get(2));
+            assertFalse(results.get(3).ok());
+            assertTrue(results.get(3).message().startsWith("could not reach the agent"), results.get(3).message());
+            assertEquals(com.intuit.tank.vm.perfManager.AgentReloadResult.failed("",
+                    "the agent could not be found"), results.get(4));
+            // no token is configured or registered for this agent, so none is sent
+            assertEquals(List.of("null"), authorizations);
+        } finally {
+            agents.stop(0);
+        }
+    }
+
+    @Test
+    public void testReloadScriptOverWebSocketSendsTheStoredScript(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        JobManager fixture = new JobManager();
+        AgentConfig agentConfig = mock(AgentConfig.class);
+        when(agentConfig.isCommandWsEnabled()).thenReturn(true);
+        TankConfig tankConfig = mock(TankConfig.class);
+        when(tankConfig.getAgentConfig()).thenReturn(agentConfig);
+        setField(fixture, "tankConfig", tankConfig);
+        @SuppressWarnings("unchecked")
+        Instance<AgentWsCommandSender> wsSenderInstance = mock(Instance.class);
+        AgentWsCommandSender wsSender = mock(AgentWsCommandSender.class);
+        when(wsSenderInstance.isResolvable()).thenReturn(true);
+        when(wsSenderInstance.get()).thenReturn(wsSender);
+        setField(fixture, "wsCommandSenderInstance", wsSenderInstance);
+        byte[] script = "<workload/>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Path stored = java.nio.file.Files.write(dir.resolve("42"), script);
+        when(wsSender.reloadScript(eq("i-1"), eq("42"), org.mockito.AdditionalMatchers.aryEq(script), anyLong())).thenReturn(null);
+        when(wsSender.reloadScript(eq("i-2"), eq("42"), org.mockito.AdditionalMatchers.aryEq(script), anyLong())).thenReturn("the agent did not answer");
+
+        try (org.mockito.MockedStatic<com.intuit.tank.dao.util.ProjectDaoUtil> daoUtil =
+                     mockStatic(com.intuit.tank.dao.util.ProjectDaoUtil.class)) {
+            daoUtil.when(() -> com.intuit.tank.dao.util.ProjectDaoUtil.getScriptFile("42")).thenReturn(stored.toFile());
+
+            assertEquals(List.of(com.intuit.tank.vm.perfManager.AgentReloadResult.reloaded("i-1"),
+                            com.intuit.tank.vm.perfManager.AgentReloadResult.failed("i-2", "the agent did not answer")),
+                    fixture.reloadScript("42", List.of("i-1", "i-2")));
+
+            // a script that cannot be read fails every agent without telling any
+            daoUtil.when(() -> com.intuit.tank.dao.util.ProjectDaoUtil.getScriptFile("43"))
+                    .thenReturn(dir.resolve("missing").toFile());
+            List<com.intuit.tank.vm.perfManager.AgentReloadResult> unread = fixture.reloadScript("43", List.of("i-1"));
+            assertFalse(unread.get(0).ok());
+            verify(wsSender, never()).reloadScript(anyString(), eq("43"), any(), anyLong());
+        }
+    }
+
+    private static void answer(com.sun.net.httpserver.HttpExchange exchange, int code, String body)
+            throws java.io.IOException {
+        byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(code, bytes.length);
+        try (java.io.OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+
+    @Test
     public void testGetInstanceUrl() {
         JobManager fixture = new JobManager();
         List<String> instanceId = Collections.singletonList("");

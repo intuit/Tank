@@ -218,6 +218,57 @@ public class CommandListenerTest {
     }
 
     @Test
+    public void testHttpReloadScriptReloadsBeforeItAnswers() throws IOException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        HttpExchange exchange = exchange("/reload_script", new Headers(), body);
+
+        captureHandler().handle(exchange);
+
+        verify(harness).reloadScript();
+        verify(harness, never()).setCommand(any());
+        String expectedBody = "Received command /reload_script, Reloaded script for Test JobId=42";
+        verify(exchange).sendResponseHeaders(202, expectedBody.length());
+        assertEquals(expectedBody, body.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void testHttpReloadScriptSaysWhyTheScriptWasTurnedDown() throws IOException {
+        // a plan name the platform charset may not hold, so the length sent must be the encoded one
+        String reason = "The new script does not fit the running test: test plan 1 changed from 'Main' to 'Café'";
+        doThrow(new IllegalArgumentException(reason)).when(harness).reloadScript();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        HttpExchange exchange = exchange("/reload_script", new Headers(), body);
+
+        captureHandler().handle(exchange);
+
+        verify(exchange).sendResponseHeaders(409, reason.getBytes(StandardCharsets.UTF_8).length);
+        assertEquals(reason, body.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void testHttpReloadScriptReportsAFailedDownload() throws IOException {
+        doThrow(new java.io.UncheckedIOException("Could not fetch the new script: refused", new IOException("refused")))
+                .when(harness).reloadScript();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        HttpExchange exchange = exchange("/reload_script", new Headers(), body);
+
+        captureHandler().handle(exchange);
+
+        verify(exchange).sendResponseHeaders(eq(500), anyLong());
+        assertEquals("Could not fetch the new script: refused", body.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void testApplyCommandReloadScriptPassesTheReasonOn() {
+        CommandListener.applyCommand("reload_script");
+        verify(harness).reloadScript();
+
+        // the WebSocket server turns what is thrown into a failed ack that carries the message
+        doThrow(new IllegalStateException("The agent is not running a test")).when(harness).reloadScript();
+        assertThrows(IllegalStateException.class, () -> CommandListener.applyCommand("reload_script"));
+    }
+
+    @Test
     public void testHttpStartLaunchesTestPlans() throws IOException {
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         HttpExchange exchange = exchange("/start", new Headers(), body);

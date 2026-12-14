@@ -24,6 +24,9 @@ import com.intuit.tank.vm.api.enumerated.JobStatus;
 import com.intuit.tank.vm.api.enumerated.VMRegion;
 import com.intuit.tank.vm.event.JobEvent;
 import com.intuit.tank.vm.perfManager.AgentChannel;
+import com.intuit.tank.vm.perfManager.AgentReloadResult;
+import com.intuit.tank.vm.agent.messages.AgentWsCommandSender;
+import com.intuit.tank.rest.mvc.AgentCommandWebSocketHandler;
 import com.intuit.tank.vm.settings.TankConfig;
 import com.intuit.tank.vm.vmManager.VMTerminator;
 import com.intuit.tank.vm.vmManager.VMTracker;
@@ -38,6 +41,10 @@ import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.event.Event;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -275,6 +282,91 @@ public class JobEventSender {
 
     public void resumeRampInstances(List<String> instanceIds) {
         agentChannel.resumeRamp(instanceIds);
+    }
+
+    /**
+     * Rebuilds a running job's script from the project as it is saved now and has the job's agents fetch it. Users
+     * the agents start afterwards run the new script; users already running finish on the old one.
+     *
+     * @return what each agent answered
+     * @throws ScriptReloadRejectedException
+     *             if the project's test plans no longer line up with the running job, or no agent is running it.
+     *             The stored script is left as it was
+     */
+    public List<AgentReloadResult> reloadScriptForJob(String jobId) {
+        List<String> instanceIds = new ArrayList<>();
+        CloudVmStatusContainer statuses = vmTracker.getVmStatusForJob(jobId);
+        if (statuses != null) {
+            statuses.getStatuses().stream()
+                    .filter(s -> s.getVmStatus() == VMStatus.running || s.getVmStatus() == VMStatus.rampPaused)
+                    .map(CloudVmStatus::getInstanceId)
+                    .forEach(instanceIds::add);
+        }
+        return reloadScript(jobId, instanceIds);
+    }
+
+    /**
+     * As {@link #reloadScriptForJob(String)}, for one agent. The job has a single stored script, so agents that
+     * join the job later also get the new version.
+     */
+    public List<AgentReloadResult> reloadScriptForAgent(String instanceId) {
+        CloudVmStatus status = vmTracker.getStatus(instanceId);
+        if (status == null) {
+            throw new ScriptReloadRejectedException("Agent " + instanceId + " is not running a job");
+        }
+        return reloadScript(status.getJobId(), Collections.singletonList(instanceId));
+    }
+
+    private List<AgentReloadResult> reloadScript(String jobId, List<String> instanceIds) {
+        if (instanceIds.isEmpty()) {
+            throw new ScriptReloadRejectedException("Job " + jobId + " has no running agents to reload the script on");
+        }
+        List<AgentReloadResult> results;
+        synchronized (JobLockManager.getLock(jobId)) {
+            JobInstance job = new JobInstanceDao().findById(Integer.valueOf(jobId));
+            if (job == null) {
+                throw new ScriptReloadRejectedException("Job " + jobId + " no longer exists");
+            }
+            String script = getScriptString(job);
+            File stored = ProjectDaoUtil.getScriptFile(jobId);
+            if (stored.exists()) {
+                // agents check this too; checking here keeps the stored script in step with what they run
+                String difference;
+                try {
+                    HDWorkload running = ConverterUtil.parseWorkloadXML(Files.readString(stored.toPath(), StandardCharsets.UTF_8));
+                    difference = running.layoutDifference(ConverterUtil.parseWorkloadXML(script));
+                } catch (IOException e) {
+                    throw new ScriptReloadRejectedException("Could not read the script job " + jobId + " is running: " + e);
+                }
+                if (difference != null) {
+                    throw new ScriptReloadRejectedException("The project's scripts no longer fit the running job: "
+                            + difference + ". A reload can change what the test plans run, not the plans themselves");
+                }
+            }
+            ProjectDaoUtil.storeScriptFile(jobId, script);
+            if (AgentWsCommandSender.getStaticInstance() instanceof AgentCommandWebSocketHandler handler) {
+                handler.clearJobCache(jobId);
+            }
+            results = agentChannel.reloadScript(jobId, instanceIds);
+        }
+        long reloaded = results.stream().filter(AgentReloadResult::ok).count();
+        results.stream().filter(r -> !r.ok())
+                .forEach(r -> LOG.warn("Agent {} of job {} did not reload its script: {}", r.instanceId(), jobId, r.message()));
+        if (reloaded > 0) {
+            jobEventProducer.fire(new JobEvent(jobId, "", JobLifecycleEvent.SCRIPT_RELOADED)
+                    .addContextEntry("agentsReloaded", Long.toString(reloaded))
+                    .addContextEntry("agentsFailed", Long.toString(results.size() - reloaded)));
+        }
+        return results;
+    }
+
+    /** A script reload that was turned down before any agent was told; the message says why. */
+    public static class ScriptReloadRejectedException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        public ScriptReloadRejectedException(String message) {
+            super(message);
+        }
     }
 
     private List<String> getInstancesForJob(String jobId) {

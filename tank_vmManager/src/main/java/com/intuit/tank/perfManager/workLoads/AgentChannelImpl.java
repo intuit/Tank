@@ -22,6 +22,7 @@ import jakarta.inject.Inject;
 
 import com.intuit.tank.vm.api.enumerated.AgentCommand;
 import com.intuit.tank.vm.perfManager.AgentChannel;
+import com.intuit.tank.vm.perfManager.AgentReloadResult;
 
 /**
  * AgentChannelImpl communication channel for agents.
@@ -46,4 +47,6 @@ public class AgentChannelImpl implements AgentChannel {
     public void killAgents(List<String> instanceIds) { jobManager.sendCommand(instanceIds, AgentCommand.kill); }
 
     public void restartAgents(List<String> instanceIds) { jobManager.sendCommand(instanceIds, AgentCommand.resume_ramp); }
+
+    public List<AgentReloadResult> reloadScript(String jobId, List<String> instanceIds) { return jobManager.reloadScript(jobId, instanceIds); }
 }

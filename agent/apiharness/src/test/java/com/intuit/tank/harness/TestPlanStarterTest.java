@@ -22,7 +22,9 @@ import software.amazon.awssdk.services.cloudwatch.model.PutMetricDataRequest;
 import software.amazon.awssdk.services.cloudwatch.model.PutMetricDataResponse;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -222,6 +224,31 @@ public class TestPlanStarterTest {
         assertTrue(_sut.isDone());
         assertEquals(3, _sut.getThreadsStarted());
         verify(_harnessMock, times(3)).threadStarted(any(Thread.class));
+    }
+
+    @Test
+    public void run_Gives_Each_New_User_The_Plan_Current_When_It_Starts() {
+        // Arrange: the script is reloaded once the first user has started
+        when(_hdTestPlanMock.getUserPercentage()).thenReturn(100);
+        linearWorkload(1);
+        stopAfterThreads(3);
+        HDTestPlan reloaded = mock(HDTestPlan.class);
+        AtomicReference<HDTestPlan> current = new AtomicReference<>(_hdTestPlanMock);
+        List<HDTestPlan> given = new ArrayList<>();
+
+        // Act
+        try (MockedConstruction<TestPlanRunner> runners = mockConstruction(TestPlanRunner.class, (runner, context) -> {
+            given.add((HDTestPlan) context.arguments().get(1));
+            current.set(reloaded);
+        })) {
+            _sut = new TestPlanStarter(_httpClientMock, _hdTestPlanMock, current::get, 3, _tankHttpClientClassStub, _threadGroupNameStub, _agentRunData);
+            _sut.run();
+        }
+
+        // Assert: the starter keeps its size and name from the plan it was built with
+        assertEquals(List.of(_hdTestPlanMock, reloaded, reloaded), given);
+        assertEquals(_hdTestPlanMock, _sut.getPlan());
+        assertEquals(3, _sut.getNumThreads());
     }
 
     @Test

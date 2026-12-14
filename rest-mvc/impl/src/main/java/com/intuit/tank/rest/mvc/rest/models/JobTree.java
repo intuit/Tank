@@ -50,6 +50,7 @@ public record JobTree(List<ProjectJobs> projects, List<JobNode> otherJobs, Date 
      * the others are false when it may not.
      */
     public record Actions(boolean control, boolean start, boolean startLoad, boolean pause, boolean resume,
-                          boolean pauseRamp, boolean resumeRamp, boolean stop, boolean kill, boolean delete) {
+                          boolean pauseRamp, boolean resumeRamp, boolean stop, boolean kill, boolean delete,
+                          boolean reloadScript) {
     }
 }

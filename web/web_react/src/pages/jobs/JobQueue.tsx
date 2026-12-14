@@ -116,6 +116,7 @@ const ACTIONS = [
   { action: 'resume-ramp', flag: 'resumeRamp', label: 'Resume ramp', hint: 'Resume ramp: continue adding users', icon: 'pi pi-step-forward', severity: 'secondary' },
   { action: 'pause', flag: 'pause', label: 'Pause', hint: 'Pause: stop adding users and interrupt the running users', icon: 'pi pi-pause-circle', severity: 'secondary' },
   { action: 'resume', flag: 'resume', label: 'Resume', hint: 'Resume: let users run and ramp again', icon: 'pi pi-play-circle', severity: 'secondary' },
+  { action: 'reload-script', flag: 'reloadScript', label: 'Reload script', hint: "Reload script: agents fetch the project's scripts as saved now; new users run them, running users finish on the old version", icon: 'pi pi-sync', severity: 'secondary' },
   { action: 'stop', flag: 'stop', label: 'Stop', icon: 'pi pi-stop', severity: 'warning' },
   { action: 'kill', flag: 'kill', label: 'Kill', icon: 'pi pi-times-circle', severity: 'danger' },
 ] as const;
@@ -173,7 +174,14 @@ export function JobQueue({ projectId }: { projectId?: number }) {
       }
       return result.data;
     },
-    onError: (error) => notify.error('Action not sent', error.message),
+    // only a script reload waits for the agents and says what they did
+    onSuccess: (result) => {
+      if (result.message) {
+        notify.success('Script reloaded', result.message);
+      }
+    },
+    onError: (error, { action }) =>
+      notify.error(action === 'reload-script' ? 'Script not reloaded' : 'Action not sent', error.message),
     // actions are asynchronous: refresh now, and again once agents have had a moment to react
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ['jobs', 'tree'] });
@@ -231,16 +239,19 @@ export function JobQueue({ projectId }: { projectId?: number }) {
 
   const confirmThen = (target: Target, action: string, label: string) => {
     const what = target.kind === 'job' ? `job "${target.job.name}"` : `agent ${target.agent.instanceId}`;
+    const reload = action === 'reload-script';
     confirmDialog({
-      header: `${label} ${target.kind}`,
+      header: reload ? `Reload the script of ${target.kind === 'job' ? 'a job' : 'an agent'}` : `${label} ${target.kind}`,
       message:
         action === 'kill'
           ? `Kill ${what}? Its agents stop immediately, without finishing their scripts.`
-          : `Delete ${what}? This can't be undone.`,
-      icon: 'pi pi-exclamation-triangle',
+          : reload
+            ? `Reload the script of ${what} from the project's scripts as they are saved now? Users started from then on run the new version; users already running finish on the old one.`
+            : `Delete ${what}? This can't be undone.`,
+      icon: reload ? 'pi pi-sync' : 'pi pi-exclamation-triangle',
       acceptLabel: label,
       rejectLabel: 'Cancel',
-      acceptClassName: 'p-button-danger',
+      acceptClassName: reload ? undefined : 'p-button-danger',
       defaultFocus: 'reject',
       accept: () => (action === 'delete' && target.kind === 'job' ? remove.mutate(target.job) : act.mutate({ target, action })),
     });
@@ -285,7 +296,11 @@ export function JobQueue({ projectId }: { projectId?: number }) {
             tooltip={'hint' in a ? a.hint : a.label}
             tooltipOptions={{ position: 'top' }}
             disabled={act.isPending}
-            onClick={() => (a.action === 'kill' ? confirmThen(row, 'kill', 'Kill') : act.mutate({ target: row, action: a.action }))}
+            onClick={() =>
+              a.action === 'kill' || a.action === 'reload-script'
+                ? confirmThen(row, a.action, a.label)
+                : act.mutate({ target: row, action: a.action })
+            }
           />
         ))}
         {row.kind === 'job' && allowed.delete && (

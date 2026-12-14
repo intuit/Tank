@@ -995,7 +995,7 @@ export interface paths {
         put?: never;
         /**
          * Control an agent
-         * @description Sends an action to one agent of a job: pause, resume, pause-ramp, resume-ramp, stop or kill
+         * @description Sends an action to one agent of a job: pause, resume, pause-ramp, resume-ramp, stop, kill or reload-script
          */
         post: operations["controlAgent"];
         delete?: never;
@@ -1324,7 +1324,7 @@ export interface paths {
         put?: never;
         /**
          * Control a job
-         * @description Sends an action to a job: start, start-load (two-step jobs), pause, resume, pause-ramp, resume-ramp, stop or kill. Actions are asynchronous
+         * @description Sends an action to a job: start, start-load (two-step jobs), pause, resume, pause-ramp, resume-ramp, stop, kill or reload-script. Actions are asynchronous, except reload-script, which rebuilds a running job's script from the project, waits for the agents to fetch it and reports the outcome in message; users the agents start afterwards run the new script. It answers 409 if the project's test plans, their order or their user percentages have changed since the job was queued
          */
         post: operations["controlJob"];
         delete?: never;
@@ -2258,6 +2258,7 @@ export interface components {
             kill?: boolean;
             pause?: boolean;
             pauseRamp?: boolean;
+            reloadScript?: boolean;
             resume?: boolean;
             resumeRamp?: boolean;
             start?: boolean;
@@ -2717,6 +2718,7 @@ export interface components {
         JobActionResult: {
             action?: string;
             id?: string;
+            message?: string;
             status?: string;
         };
         JobContainer: {

@@ -400,6 +400,11 @@ public class AgentCommandWebSocketHandler extends TextWebSocketHandler implement
         }
     }
 
+    /** Drops the files cached for a job, so agents that connect after its script was reloaded get the new one. */
+    public void clearJobCache(String jobId) {
+        fileTransferService.clearJobCache(jobId);
+    }
+
     @Override
     public boolean isFileTransferReady(String instanceId) {
         if (!isWsEnabled()) {
