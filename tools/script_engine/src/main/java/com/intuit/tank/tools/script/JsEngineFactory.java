@@ -157,20 +157,27 @@ public final class JsEngineFactory {
      * Cancels the script running on this engine after {@code timeoutMs}, which makes the running
      * {@code eval} fail. Does nothing for a limit of 0 or an engine that cannot be cancelled.
      *
+     * <p>Call this on the thread that is about to run the script. GraalJS creates an engine's context on
+     * first use and does not guard that against a second thread, so the context is created here, before the
+     * clock starts, and the timer only ever cancels that one. Were the timer thread left to ask the engine for
+     * its context, a limit that ran out while the script thread was still creating it would have the timer
+     * create and cancel a context of its own, and the script would run for ever.</p>
+     *
      * @return a guard to close when the script ends
      */
     public static Watchdog watch(ScriptEngine engine, long timeoutMs) {
         if (timeoutMs <= 0 || !GRAALVM_AVAILABLE || !(engine instanceof GraalJSScriptEngine)) {
             return Watchdog.NONE;
         }
-        GraalJSScriptEngine graal = (GraalJSScriptEngine) engine;
+        Context context = ((GraalJSScriptEngine) engine).getPolyglotContext();
         AtomicBoolean fired = new AtomicBoolean();
         ScheduledFuture<?> task = Watchdogs.TIMER.schedule(() -> {
             fired.set(true);
             try {
-                graal.getPolyglotContext().close(true);
+                context.close(true);
             } catch (RuntimeException e) {
-                // already closed, which is the outcome we wanted
+                // closing a context that is already closed does nothing, so this is a cancel that failed;
+                // there is no second way to stop the script, and the timer thread must survive for the next one
             }
         }, timeoutMs, TimeUnit.MILLISECONDS);
         return new Watchdog(task, fired);
