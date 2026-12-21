@@ -27,7 +27,7 @@
     <version.software.amazon.awssdk>2.57.9</version.software.amazon.awssdk>
     <version.opentelemetry>1.67.0</version.opentelemetry>
 
-    <version.tomcat>11.0.27</version.tomcat>
+    <version.tomcat>11.0.30</version.tomcat>
     <weld.version>7.0.0.Final</weld.version>
     <cdi.version>5.0.0</cdi.version>
     <version.weld-junit>6.0.0.Final</version.weld-junit>
