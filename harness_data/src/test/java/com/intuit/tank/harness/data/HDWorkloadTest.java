@@ -24,6 +24,46 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public class HDWorkloadTest {
 
+    private static HDWorkload workload(String client, HDTestPlan... plans) {
+        HDWorkload workload = new HDWorkload();
+        workload.setTankHttpClientClass(client);
+        workload.getPlans().addAll(List.of(plans));
+        return workload;
+    }
+
+    private static HDTestPlan plan(String name, int percentage, int groups) {
+        HDTestPlan plan = new HDTestPlan(name, percentage, new java.util.ArrayList<>());
+        for (int i = 0; i < groups; i++) {
+            plan.getGroup().add(new HDScriptGroup());
+        }
+        return plan;
+    }
+
+    @Test
+    public void testLayoutDifferenceIgnoresWhatThePlansRun() {
+        HDWorkload running = workload("client", plan("Main", 70, 1), plan("Admin", 30, 1));
+        HDWorkload replacement = workload("client", plan("Main", 70, 4), plan("Admin", 30, 0));
+
+        assertNull(running.layoutDifference(replacement));
+    }
+
+    @Test
+    public void testLayoutDifferenceNamesWhatChanged() {
+        HDWorkload running = workload("client", plan("Main", 70, 1), plan("Admin", 30, 1));
+
+        assertEquals("the number of test plans changed from 2 to 1",
+                running.layoutDifference(workload("client", plan("Main", 70, 1))));
+        assertEquals("test plan 2 changed from 'Admin' to 'Ops'",
+                running.layoutDifference(workload("client", plan("Main", 70, 1), plan("Ops", 30, 1))));
+        // the same plans in another order would put users on the wrong plan
+        assertEquals("test plan 1 changed from 'Main' to 'Admin'",
+                running.layoutDifference(workload("client", plan("Admin", 30, 1), plan("Main", 70, 1))));
+        assertEquals("test plan 'Main' changed from 70% to 60% of the users",
+                running.layoutDifference(workload("client", plan("Main", 60, 1), plan("Admin", 40, 1))));
+        assertEquals("the HTTP client changed from client to other",
+                running.layoutDifference(workload("other", plan("Main", 70, 1), plan("Admin", 30, 1))));
+    }
+
     @Test
     @Tag(TestGroups.FUNCTIONAL)
     public void test() throws Exception {

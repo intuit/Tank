@@ -70,4 +70,16 @@ public interface AgentChannel {
      * @param instanceIds
      */
     public void killAgents(List<String> instanceIds);
+
+    /**
+     * Tells agents to fetch the job's script again, and waits for each to answer. Users an agent starts afterwards
+     * run the new script.
+     *
+     * @param jobId
+     *            the job the agents are running
+     * @param instanceIds
+     *            the agents to tell
+     * @return one result per instanceId
+     */
+    public List<AgentReloadResult> reloadScript(String jobId, List<String> instanceIds);
 }

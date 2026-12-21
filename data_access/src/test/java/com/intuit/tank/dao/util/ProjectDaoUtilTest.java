@@ -44,9 +44,25 @@ public class ProjectDaoUtilTest {
     }
 
     @Test
+    public void testStoreScriptFileReplacesTheStoredScript() throws IOException {
+        String jobId = "ProjectDaoUtilTest-" + java.util.UUID.randomUUID();
+        File stored = ProjectDaoUtil.getScriptFile(jobId);
+        try {
+            ProjectDaoUtil.storeScriptFile(jobId, "<workload version='1'/>");
+            assertEquals("<workload version='1'/>", FileUtils.readFileToString(stored, java.nio.charset.StandardCharsets.UTF_8));
+
+            // as a script reload does while the job runs
+            ProjectDaoUtil.storeScriptFile(jobId, "<workload version='2'/>");
+            assertEquals("<workload version='2'/>", FileUtils.readFileToString(stored, java.nio.charset.StandardCharsets.UTF_8));
+            assertFalse(new File(stored.getParentFile(), jobId + ".part").exists(), "the file it was written to is gone");
+        } finally {
+            FileUtils.deleteQuietly(stored);
+        }
+    }
+
+    @Test
     public void testStoreScriptFile() {
         try (MockedStatic<FileUtils> fileUtilsMockedStatic = Mockito.mockStatic(FileUtils.class)) {
-            ProjectDaoUtil.storeScriptFile("1", "STRING TO WRITE");
             fileUtilsMockedStatic.when(() -> FileUtils.writeStringToFile(any(File.class), anyString(), any(Charset.class))).thenThrow(new IOException());
             assertThrows(RuntimeException.class, () -> ProjectDaoUtil.storeScriptFile("1", "STRING TO WRITE"));
         }

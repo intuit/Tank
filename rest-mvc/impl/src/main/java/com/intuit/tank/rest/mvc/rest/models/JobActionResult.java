@@ -14,6 +14,11 @@ package com.intuit.tank.rest.mvc.rest.models;
  * @param action the action requested
  * @param status the status after the request was sent; actions are asynchronous, so this may not yet
  *               reflect the action
+ * @param message what the action did, for actions that report it (reload-script); otherwise null
  */
-public record JobActionResult(String id, String action, String status) {
+public record JobActionResult(String id, String action, String status, String message) {
+
+    public JobActionResult(String id, String action, String status) {
+        this(id, action, status, null);
+    }
 }

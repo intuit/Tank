@@ -37,6 +37,10 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPOutputStream;
 
+import com.intuit.tank.harness.data.HDTestPlan;
+import com.intuit.tank.vm.api.enumerated.AgentCommand;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -63,6 +67,10 @@ public class APITestHarnessStartHttpTest {
     private final AtomicReference<String> readyAuthorization = new AtomicReference<>();
     private final AtomicReference<String> readyBody = new AtomicReference<>();
     private final AtomicReference<String> scriptAuthorization = new AtomicReference<>();
+    // for the reload tests: the harness under test and what the controller serves as the job's script
+    private APITestHarness reloading;
+    private final AtomicReference<String> served = new AtomicReference<>();
+    private final AtomicReference<Integer> servedStatus = new AtomicReference<>(200);
 
     @BeforeEach
     public void init() throws IOException {
@@ -305,5 +313,99 @@ public class APITestHarnessStartHttpTest {
             // the HTTP command listener is not used on the WebSocket path
             commandListener.verify(() -> CommandListener.startHttpServer(anyInt(), any()), Mockito.never());
         }
+    }
+
+    /**
+     * A harness as it is once it has fetched its script over HTTP and been told to start; the controller serves
+     * {@link #served} as the job's script. These tests live here because they replace script.xml in the working
+     * directory, which test classes running in other JVMs would trip over.
+     */
+    private void runningHarness() throws Exception {
+        server.createContext("/v2/jobs/script/777", exchange -> {
+            scriptAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] body = served.get().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(servedStatus.get(), body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        APITestHarness.destroyCurrentInstance();
+        reloading = APITestHarness.getInstance();
+        TestPlanSingleton.getInstance().setTestPlanXML(scriptXml);
+        set("scriptUrl", baseUrl + "/v2/jobs/script/777");
+        set("controllerToken", "agent-token");
+        set("started", true);
+    }
+
+    @Test
+    public void testReloadFetchesTheScriptAndPublishesItsPlans() throws Exception {
+        runningHarness();
+        HDTestPlan before = TestPlanSingleton.getInstance().getPlan(0);
+        String changed = scriptXml.replace("<testSuite loop=\"1\"", "<testSuite loop=\"3\"");
+        served.set(changed);
+
+        reloading.reloadScript();
+
+        HDTestPlan after = TestPlanSingleton.getInstance().getPlan(0);
+        assertNotSame(before, after);
+        assertEquals(1, before.getGroup().get(0).getLoop(), "a running user's plan is left as it was");
+        assertEquals(3, after.getGroup().get(0).getLoop());
+        // new users read their variables from the plan, as they do for the script the test started with
+        assertSame(TestPlanSingleton.getInstance().getTestPlans().get(0).getVariables(), after.getVariables());
+        assertEquals("bearer agent-token", scriptAuthorization.get());
+        assertEquals(changed, FileUtils.readFileToString(SCRIPT_FILE, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void testReloadTurnsDownAScriptWhosePlansChanged() throws Exception {
+        runningHarness();
+        HDTestPlan before = TestPlanSingleton.getInstance().getPlan(0);
+        served.set(scriptXml.replace("userPercentage=\"100\"", "userPercentage=\"50\""));
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> reloading.reloadScript());
+
+        assertTrue(thrown.getMessage().contains("'Main' changed from 100% to 50%"), thrown.getMessage());
+        assertSame(before, TestPlanSingleton.getInstance().getPlan(0));
+    }
+
+    @Test
+    public void testReloadFailsWhenTheControllerDoesNotServeTheScript() throws Exception {
+        runningHarness();
+        HDTestPlan before = TestPlanSingleton.getInstance().getPlan(0);
+        served.set("gone");
+        servedStatus.set(404);
+
+        UncheckedIOException thrown = assertThrows(UncheckedIOException.class, () -> reloading.reloadScript());
+
+        assertTrue(thrown.getMessage().contains("404"), thrown.getMessage());
+        assertSame(before, TestPlanSingleton.getInstance().getPlan(0));
+    }
+
+    @Test
+    public void testReloadNeedsARunningTest() throws Exception {
+        runningHarness();
+        served.set(scriptXml);
+
+        set("started", false);
+        assertThrows(IllegalStateException.class, () -> reloading.reloadScript());
+
+        set("started", true);
+        reloading.setCommand(AgentCommand.stop);
+        assertThrows(IllegalStateException.class, () -> reloading.reloadScript());
+    }
+
+    @Test
+    public void testReloadNeedsAControllerToFetchFrom() throws Exception {
+        runningHarness();
+        // an agent started from a local test plan file
+        set("scriptUrl", null);
+
+        assertThrows(IllegalStateException.class, () -> reloading.reloadScript());
+    }
+
+    private void set(String field, Object value) throws ReflectiveOperationException {
+        Field f = APITestHarness.class.getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(reloading, value);
     }
 }

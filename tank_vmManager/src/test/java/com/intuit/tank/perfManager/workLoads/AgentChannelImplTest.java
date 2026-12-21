@@ -73,6 +73,16 @@ public class AgentChannelImplTest {
     }
 
     @Test
+    void reloadScriptReturnsWhatEachAgentAnswered() {
+        List<com.intuit.tank.vm.perfManager.AgentReloadResult> results = List.of(
+                com.intuit.tank.vm.perfManager.AgentReloadResult.reloaded("i-1"),
+                com.intuit.tank.vm.perfManager.AgentReloadResult.failed("i-2", "no route"));
+        when(jobManager.reloadScript("42", INSTANCES)).thenReturn(results);
+
+        org.junit.jupiter.api.Assertions.assertSame(results, fixture.reloadScript("42", INSTANCES));
+    }
+
+    @Test
     void restartAgentsResumesTheRamp() {
         fixture.restartAgents(INSTANCES);
         verify(jobManager).sendCommand(INSTANCES, AgentCommand.resume_ramp);

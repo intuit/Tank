@@ -22,7 +22,9 @@ public enum AgentCommand {
     kill("/kill"),
     status("/status"),
     request("/request"),
-    resume_ramp("/resume");
+    resume_ramp("/resume"),
+    /** Fetch the job's script again; users started afterwards run the new version */
+    reload_script("/reload_script");
 
     private String path;
 

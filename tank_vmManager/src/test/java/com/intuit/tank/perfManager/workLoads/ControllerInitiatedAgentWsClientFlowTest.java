@@ -113,6 +113,60 @@ public class ControllerInitiatedAgentWsClientFlowTest {
     }
 
     @Test
+    void testReloadScriptSendsTheScriptThenTheCommand() throws Exception {
+        ControllerInitiatedAgentWsClient client = new ControllerInitiatedAgentWsClient();
+        Session session = openSession();
+        AtomicReference<ControllerInitiatedAgentWsClient.Endpoint> endpoint = new AtomicReference<>();
+        stubWsClient(client, session, endpoint, new AtomicReference<>(),
+                AgentWsEnvelope.hello("i-actual", "job-1", "agent-session", null, 10, false));
+        List<String> commands = new CopyOnWriteArrayList<>();
+        FakeAgent agent = new FakeAgent("i-actual", envelope -> endpoint.get().onWebSocketText(envelope.toJson())) {
+            @Override
+            void onCommand(AgentWsEnvelope envelope) {
+                // what the agent has of the script when the command arrives
+                commands.add(envelope.getCommand() + ":"
+                        + ((FakeAgent) this).receivedBytes.get("script.xml").toString(StandardCharsets.UTF_8));
+            }
+        };
+        agent.stub(session);
+        AgentTestStartData startData = new AgentTestStartData(baseUrl + "/files/script", 1, 0);
+        startData.setJobId("job-1");
+        JobManager jobManager = mock(JobManager.class);
+        AgentData agentData = mock(AgentData.class);
+        when(jobManager.buildAgentDataForWsHello("job-1", "i-actual", "http://agent:8090", 10)).thenReturn(agentData);
+        when(jobManager.registerAgentForJob(agentData)).thenReturn(startData);
+        assertTrue(client.connectAndBootstrap(jobManager, "i-expected", "http://agent:8090",
+                "ws://agent:8090/ws?v=1", "tok", 1_000L, 5_000L));
+        assertTrue(client.sendCommand("i-actual", "job-1", "start", 1_000L));
+        commands.clear();
+
+        byte[] script = "<script version='2'/>".getBytes(StandardCharsets.UTF_8);
+        assertNull(client.reloadScript("i-actual", "job-1", script, 1_000L));
+
+        // the whole file is with the agent before it is told to use it
+        assertEquals(List.of("reload_script:<script version='2'/>"), commands);
+        assertEquals(List.of("script.xml", "script.xml"), agent.offeredFiles);
+        // a reload leaves the agent's connection state as it was
+        assertEquals("running", client.getWsState("i-actual"));
+        assertTrue(client.isFileTransferReady("i-actual"));
+
+        // an agent that turns the script down, one that does not answer, and one that is not connected
+        agent.commandStatus = AckStatus.failed;
+        agent.commandError = "The new script does not fit the running test";
+        assertEquals("The new script does not fit the running test",
+                client.reloadScript("i-actual", "job-1", script, 1_000L));
+        agent.commandStatus = null;
+        assertEquals("the agent did not answer within 20 ms", client.reloadScript("i-actual", "job-1", script, 20L));
+        assertEquals("no WebSocket connection to the agent", client.reloadScript("i-unknown", "job-1", script, 20L));
+
+        // a file the agent cannot store
+        agent.offerResponder = offer -> AgentWsEnvelope.fileAck("i-actual", offer.getJobId(), offer.getFileId(), null,
+                AckStatus.failed, "disk_full");
+        assertEquals("could not send the script: File offer rejected by agent: disk_full",
+                client.reloadScript("i-actual", "job-1", script, 1_000L));
+    }
+
+    @Test
     void testConnectAndBootstrapTransfersJobFilesAndRunsCommands() throws Exception {
         ControllerInitiatedAgentWsClient client = new ControllerInitiatedAgentWsClient();
         Session session = openSession();
@@ -823,7 +877,7 @@ public class ControllerInitiatedAgentWsClientFlowTest {
     }
 
     /** Plays the agent side of the protocol for a mocked session. */
-    private static final class FakeAgent {
+    private static class FakeAgent {
         private final String agentId;
         private final ThrowingConsumer<AgentWsEnvelope> toController;
         private final List<String> offeredFiles = new CopyOnWriteArrayList<>();
@@ -835,6 +889,7 @@ public class ControllerInitiatedAgentWsClientFlowTest {
         private volatile Integer expectedFiles;
         private volatile Function<AgentWsEnvelope, AgentWsEnvelope> offerResponder;
         private volatile AckStatus commandStatus = AckStatus.ok;
+        private volatile String commandError;
         private volatile AckStatus chunkStatus;
         private volatile boolean chunkAcks = true;
         private volatile long ackDelayMs;
@@ -880,14 +935,21 @@ public class ControllerInitiatedAgentWsClientFlowTest {
                     }
                 }
                 case command -> {
+                    onCommand(envelope);
                     if (commandStatus != null) {
-                        toController.accept(AgentWsEnvelope.ack(agentId, "command", envelope.getCommandId(),
-                                commandStatus));
+                        AgentWsEnvelope ack = AgentWsEnvelope.ack(agentId, "command", envelope.getCommandId(),
+                                commandStatus);
+                        ack.setError(commandError);
+                        toController.accept(ack);
                     }
                 }
                 default -> {
                 }
             }
+        }
+
+        /** Called as each command arrives, before it is acked. */
+        void onCommand(AgentWsEnvelope envelope) {
         }
 
         private void onChunk(AgentWsEnvelope.BinaryFileChunk chunk) throws Exception {

@@ -65,11 +65,37 @@ The buttons on a job or agent row change with its state. Only the actions the jo
 | **Resume ramp** | job, agent | Continues adding users. |
 | **Pause** | job, agent | Stops adding users and interrupts the running users. |
 | **Resume** | job, agent | Lets users run and ramp again. |
+| **Reload script** | job, agent | Rebuilds a running job's script from the project and has the agents fetch it. Users started afterwards run the new version. Tank asks you to confirm. See [Reloading the script of a running job](#reloading-the-script-of-a-running-job). |
 | **Stop** | job, agent | Asks users to finish and stop, at the point set by the job's **Stop behavior**: after the current step, script, script group, or the whole test. |
 | **Kill** | job, agent | Terminates the agents immediately, without letting users finish. Tank asks you to confirm. |
 | **Delete** | job | Removes a job that hasn't started (*Created*). |
 
-Actions are sent to the agents asynchronously, so the status can take a few seconds to change. The tracker refreshes straight after an action, and again shortly after.
+Actions are sent to the agents asynchronously, so the status can take a few seconds to change. The tracker refreshes straight after an action, and again shortly after. **Reload script** is the exception: it waits for the agents and tells you how many took the new script.
+
+### Reloading the script of a running job
+
+A job runs the scripts as they were when it was queued, so saving a script afterwards doesn't change a job that is already running. **Reload script** brings a running job up to date without stopping it:
+
+1. Save your changes to the project's scripts.
+2. On the job's row, choose **Reload script** and confirm.
+
+Tank rebuilds the job's script from the project as it is saved now, and each agent fetches it. From then on, every user an agent starts runs the new script. Users that are already running finish their pass through the old one first, so for a while both versions run side by side. When it is done, Tank tells you how many agents reloaded, and names any that didn't with the reason.
+
+The button is offered while a job or agent is *Running*, *Paused* or *RampPaused*.
+
+!!! note "What a reload can change"
+    A reload can change what the test plans run: requests, steps, scripts, script groups and their loop counts. It can't change the test plans themselves. If test plans were added, removed, renamed or reordered, or a plan's user percentage changed, Tank refuses the reload and the job carries on unchanged. To run those changes, stop the job and queue a new one.
+
+A reload doesn't touch anything else the job was queued with:
+
+- **Variables** and **data files** stay as they were. A new script that needs a data file the job didn't start with won't find it.
+- **Users, ramp and simulation time** stay as they were.
+
+Some things to keep in mind:
+
+- New users are what pick up the new script. A job with a simulation time keeps starting users to replace those that finish, and a job with a *nonlinear* workload starts users all the time, so both move to the new script quickly. A job that runs until its script loops complete starts no users once its ramp is done, so a reload then changes nothing.
+- A user whose step fails with the **Restart** action starts again on the script it was already running.
+- **Reload script** on a single agent tells only that agent, which is a way to try a change on part of the load. The job still has one stored script, so an agent that joins the job later, such as a replacement for one that failed to start, gets the new version as well.
 
 ## Job states
 

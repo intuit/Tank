@@ -44,6 +44,7 @@ import com.intuit.tank.rest.mvc.rest.util.ProjectValidator;
 import com.intuit.tank.vm.agent.messages.AgentWsCommandSender;
 import com.intuit.tank.vm.api.enumerated.JobQueueStatus;
 import com.intuit.tank.vm.settings.AccessRight;
+import com.intuit.tank.vm.perfManager.AgentReloadResult;
 import com.intuit.tank.vm.vmManager.VMTracker;
 import com.intuit.tank.vm.vmManager.models.CloudVmStatus;
 import com.intuit.tank.vm.vmManager.models.CloudVmStatusContainer;
@@ -62,6 +63,8 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 @Service
 public class JobQueueServiceV2Impl implements JobQueueServiceV2 {
@@ -131,6 +134,7 @@ public class JobQueueServiceV2Impl implements JobQueueServiceV2 {
         }
         JobEventSender sender = bean(JobEventSender.class);
         String id = Integer.toString(jobId);
+        String message = null;
         switch (action) {
             case START -> sender.startJob(id);
             case START_LOAD -> sender.startAgents(id);
@@ -140,10 +144,11 @@ public class JobQueueServiceV2Impl implements JobQueueServiceV2 {
             case RESUME_RAMP -> sender.resumeRampJob(id);
             case STOP -> sender.stopJob(id);
             case KILL -> sender.killJob(id);
+            case RELOAD_SCRIPT -> message = reloadScript(() -> sender.reloadScriptForJob(id));
         }
         LOGGER.info("{} sent {} to job {}", RestAuthorization.currentUserName(), action.getPath(), jobId);
         JobInstance after = new JobInstanceDao().findById(jobId);
-        return new JobActionResult(id, action.getPath(), after != null ? after.getStatus().name() : status);
+        return new JobActionResult(id, action.getPath(), after != null ? after.getStatus().name() : status, message);
     }
 
     @Override
@@ -167,6 +172,7 @@ public class JobQueueServiceV2Impl implements JobQueueServiceV2 {
                     "Agent " + instanceId + " is " + vmStatus + " (" + jobStatus + "); cannot " + action.getPath());
         }
         JobEventSender sender = bean(JobEventSender.class);
+        String message = null;
         switch (action) {
             case PAUSE -> sender.pauseAgent(instanceId);
             case RESUME -> sender.restartAgent(instanceId);
@@ -174,13 +180,14 @@ public class JobQueueServiceV2Impl implements JobQueueServiceV2 {
             case RESUME_RAMP -> sender.resumeRampInstance(instanceId);
             case STOP -> sender.stopAgent(instanceId);
             case KILL -> sender.killInstance(instanceId);
+            case RELOAD_SCRIPT -> message = reloadScript(() -> sender.reloadScriptForAgent(instanceId));
             default -> throw new IllegalStateException(action.name());
         }
         LOGGER.info("{} sent {} to agent {} of job {}", RestAuthorization.currentUserName(), action.getPath(),
                 instanceId, vm.getJobId());
         CloudVmStatus after = tracker.getStatus(instanceId);
         return new JobActionResult(instanceId, action.getPath(),
-                after != null && after.getVmStatus() != null ? after.getVmStatus().name() : vmStatus);
+                after != null && after.getVmStatus() != null ? after.getVmStatus().name() : vmStatus, message);
     }
 
     @Override
@@ -304,12 +311,37 @@ public class JobQueueServiceV2Impl implements JobQueueServiceV2 {
             case RESUME_RAMP -> allowed.resumeRamp();
             case STOP -> allowed.stop();
             case KILL -> allowed.kill();
+            case RELOAD_SCRIPT -> allowed.reloadScript();
         };
+    }
+
+    /**
+     * Runs a script reload and says what came of it. A reload that reached no agent is a conflict, with the
+     * agents' reasons; one that reached some is a success whose message names the agents that were left behind.
+     */
+    private static String reloadScript(Supplier<List<AgentReloadResult>> reload) {
+        List<AgentReloadResult> results;
+        try {
+            results = reload.get();
+        } catch (JobEventSender.ScriptReloadRejectedException e) {
+            throw new GenericServiceConflictException(SERVICE, e.getMessage());
+        }
+        long reloaded = results.stream().filter(AgentReloadResult::ok).count();
+        String failures = results.stream().filter(r -> !r.ok())
+                .map(r -> r.instanceId() + ": " + r.message())
+                .collect(Collectors.joining("; "));
+        if (reloaded == 0) {
+            throw new GenericServiceConflictException(SERVICE, "No agent reloaded the script. " + failures);
+        }
+        String agents = reloaded == 1 ? "1 agent" : reloaded + " agents";
+        return failures.isEmpty()
+                ? "Script reloaded on " + agents + ". Users started from now on run the new version"
+                : "Script reloaded on " + agents + " of " + results.size() + ". Not reloaded: " + failures;
     }
 
     private static JobAction parseAction(String name) {
         return JobAction.fromPath(name).orElseThrow(() -> new GenericServiceBadRequestException(SERVICE, "action",
-                "unknown action " + name + "; use start, start-load, pause, resume, pause-ramp, resume-ramp, stop or kill"));
+                "unknown action " + name + "; use start, start-load, pause, resume, pause-ramp, resume-ramp, stop, kill or reload-script"));
     }
 
     /**

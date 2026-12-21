@@ -593,6 +593,29 @@ public class ConverterUtilTest {
      * @generatedBy CodePro at 9/10/14 10:36 AM
      */
     @Test
+    public void testParseWorkloadXMLReadsBackWhatGetWorkloadXMLWrote() {
+        HDWorkload workload = new HDWorkload();
+        workload.setName("Checkout");
+        workload.setTankHttpClientClass("com.intuit.tank.httpclientjdk.TankHttpClientJDK");
+        workload.getPlans().add(new com.intuit.tank.harness.data.HDTestPlan("Main", 70, new java.util.ArrayList<>()));
+        workload.getPlans().add(new com.intuit.tank.harness.data.HDTestPlan("Admin", 30, new java.util.ArrayList<>()));
+
+        HDWorkload parsed = ConverterUtil.parseWorkloadXML(ConverterUtil.getWorkloadXML(workload));
+
+        assertEquals("Checkout", parsed.getName());
+        assertNull(workload.layoutDifference(parsed));
+        assertEquals(30, parsed.getPlans().get(1).getUserPercentage());
+    }
+
+    @Test
+    public void testParseWorkloadXMLRefusesDoctypes() {
+        String xml = "<?xml version=\"1.0\"?><!DOCTYPE workload [<!ENTITY x SYSTEM \"file:///etc/passwd\">]>"
+                + "<ns2:workload name=\"&x;\" xmlns:ns2=\"urn:com/intuit/tank/harness/data/v1\"/>";
+
+        assertThrows(RuntimeException.class, () -> ConverterUtil.parseWorkloadXML(xml));
+    }
+
+    @Test
     public void testGetWorkloadXML_1() throws Exception {
         HDWorkload hdWorkload = new HDWorkload();
         String result = ConverterUtil.getWorkloadXML(hdWorkload);

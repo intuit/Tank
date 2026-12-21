@@ -58,6 +58,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
+import com.intuit.tank.vm.perfManager.AgentReloadResult;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
 
@@ -276,6 +277,63 @@ class JobQueueServiceV2ImplTest {
         jobs.get(10).setStatus(JobQueueStatus.RampPaused);
         service.controlJob(10, "resume-ramp");
         verify(events).resumeRampJob("10");
+    }
+
+    @Test
+    void controlJob_reloadScriptSaysWhatTheAgentsDid() {
+        when(events.reloadScriptForJob("10")).thenReturn(List.of(AgentReloadResult.reloaded("i-1")));
+        assertEquals(new JobActionResult("10", "reload-script", "Running",
+                        "Script reloaded on 1 agent. Users started from now on run the new version"),
+                service.controlJob(10, "reload-script"));
+
+        when(events.reloadScriptForJob("10")).thenReturn(List.of(AgentReloadResult.reloaded("i-1"),
+                AgentReloadResult.reloaded("i-2"), AgentReloadResult.failed("i-3", "could not reach the agent")));
+        assertEquals("Script reloaded on 2 agents of 3. Not reloaded: i-3: could not reach the agent",
+                service.controlJob(10, "reload-script").message());
+
+        // paused jobs carry on later, so they can take a new script too
+        jobs.get(10).setStatus(JobQueueStatus.RampPaused);
+        assertNotNull(service.controlJob(10, "reload-script").message());
+    }
+
+    @Test
+    void controlJob_reloadScriptThatReachedNoAgentIsAConflict() {
+        when(events.reloadScriptForJob("10")).thenReturn(List.of(
+                AgentReloadResult.failed("i-1", "the agent's version cannot reload a script"),
+                AgentReloadResult.failed("i-2", "could not reach the agent")));
+        GenericServiceConflictException none = assertThrows(GenericServiceConflictException.class,
+                () -> service.controlJob(10, "reload-script"));
+        assertEquals("No agent reloaded the script. i-1: the agent's version cannot reload a script; "
+                + "i-2: could not reach the agent", none.getMessage());
+
+        when(events.reloadScriptForJob("10")).thenThrow(new JobEventSender.ScriptReloadRejectedException(
+                "The project's scripts no longer fit the running job: the number of test plans changed from 1 to 2"));
+        GenericServiceConflictException rejected = assertThrows(GenericServiceConflictException.class,
+                () -> service.controlJob(10, "reload-script"));
+        assertTrue(rejected.getMessage().contains("the number of test plans changed from 1 to 2"));
+    }
+
+    @Test
+    void controlJob_reloadScriptNeedsAJobThatIsRunning() {
+        assertThrows(GenericServiceConflictException.class, () -> service.controlJob(11, "reload-script"), "Created");
+        assertThrows(GenericServiceConflictException.class, () -> service.controlJob(12, "reload-script"), "Starting");
+        verifyNoInteractions(events);
+    }
+
+    @Test
+    void controlAgent_reloadScript() {
+        when(tracker.getStatus("i-1")).thenReturn(agent("i-1", "10", VMStatus.running, JobStatus.Running));
+        when(events.reloadScriptForAgent("i-1")).thenReturn(List.of(AgentReloadResult.reloaded("i-1")));
+        assertEquals(new JobActionResult("i-1", "reload-script", "running",
+                        "Script reloaded on 1 agent. Users started from now on run the new version"),
+                service.controlAgent("i-1", "reload-script"));
+
+        when(events.reloadScriptForAgent("i-1")).thenReturn(List.of(AgentReloadResult.failed("i-1", "no route")));
+        assertThrows(GenericServiceConflictException.class, () -> service.controlAgent("i-1", "reload-script"));
+
+        when(tracker.getStatus("i-2")).thenReturn(agent("i-2", "10", VMStatus.stopped, JobStatus.Stopped));
+        assertThrows(GenericServiceConflictException.class, () -> service.controlAgent("i-2", "reload-script"));
+        verify(events, never()).reloadScriptForAgent("i-2");
     }
 
     @Test

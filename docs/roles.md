@@ -20,7 +20,7 @@ These are the groups in Tank's default configuration. New users, whether created
 | **user** | Can create projects, scripts, filters and filter groups, and upload data files. Can only change and delete what they own. *(default)* |
 | **project-manager** | Maintains projects: can create, change and delete anyone's projects, control any project's jobs, and upload and delete data files. Can't create scripts or filters. |
 | **script-manager** | Maintains scripts and filters: can create, change and delete anyone's scripts, filters and filter groups, and upload and delete data files. Can't create projects or control jobs. |
-| **job-manager** | Controls jobs: can run, pause, stop, kill and delete any project's jobs. Can't create or change projects. |
+| **job-manager** | Controls jobs: can run, pause, stop, kill and delete any project's jobs, and reload the script of a running job. Can't create or change projects. |
 | **admin** | Can do everything. |
 
 ## Rights

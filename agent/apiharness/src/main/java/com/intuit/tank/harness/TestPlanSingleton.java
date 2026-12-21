@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.intuit.tank.harness.data.HDTestPlan;
 import com.intuit.tank.harness.data.HDWorkload;
 import com.intuit.tank.harness.parsers.WorkloadParser;
 
@@ -31,7 +32,8 @@ public class TestPlanSingleton {
     private static final Logger LOG = LogManager.getLogger(TestPlanSingleton.class);
 
     static private TestPlanSingleton instance = null;
-    private List<HDWorkload> workloads;
+    // swapped by a script reload while starter threads read it
+    private volatile List<HDWorkload> workloads;
 
     public static TestPlanSingleton getInstance() {
         if (null == instance) {
@@ -64,5 +66,60 @@ public class TestPlanSingleton {
 
     public List<HDWorkload> getTestPlans() {
         return workloads;
+    }
+
+    /**
+     * Replaces the running script with a new version of it. Users that are already running keep the plan they
+     * started with; users started afterwards get the new one.
+     *
+     * @param testPlanXml
+     *            the new harness script
+     * @throws IllegalStateException
+     *             if no script is loaded
+     * @throws IllegalArgumentException
+     *             if the new script's test plans do not line up with the running ones
+     */
+    public synchronized void reloadTestPlanXML(String testPlanXml) {
+        List<HDWorkload> current = workloads;
+        if (current.isEmpty()) {
+            throw new IllegalStateException("No script is loaded");
+        }
+        HDWorkload replacement = new WorkloadParser(testPlanXml).getWorkload();
+        if (replacement == null) {
+            throw new IllegalArgumentException("The new script is empty");
+        }
+        String difference = current.get(0).layoutDifference(replacement);
+        if (difference != null) {
+            throw new IllegalArgumentException("The new script does not fit the running test: " + difference);
+        }
+        // runConcurrentTestPlans does this for the first script; the starters skip it for later ones
+        replacement.getPlans().forEach(plan -> plan.setVariables(replacement.getVariables()));
+        workloads = Collections.singletonList(replacement);
+        LOG.info("Reloaded script for workload {}", replacement.getName());
+    }
+
+    /**
+     * @param index
+     *            the plan's position in the workload
+     * @param started
+     *            the plan the test started with at that position
+     * @return the plan now at that position, which a reload may have replaced since the test started; the plan the
+     *         test started with if the workload has been taken away since
+     */
+    public HDTestPlan getPlan(int index, HDTestPlan started) {
+        List<HDWorkload> current = workloads;
+        if (current.isEmpty() || index >= current.get(0).getPlans().size()) {
+            return started;
+        }
+        return current.get(0).getPlans().get(index);
+    }
+
+    /**
+     * @param index
+     *            the plan's position in the workload
+     * @return the plan now at that position
+     */
+    public HDTestPlan getPlan(int index) {
+        return workloads.get(0).getPlans().get(index);
     }
 }
