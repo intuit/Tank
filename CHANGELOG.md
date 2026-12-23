@@ -1,3 +1,16 @@
+# 5.2.7 (Wed Dec 23 2026)
+
+#### 🐛 Bug Fix
+
+- Bump org.apache.httpcomponents.client5:httpclient5 from 5.6.3 to 5.6.4 [#608](https://github.com/intuit/Tank/pull/608) ([@dependabot[bot]](https://github.com/dependabot[bot]) [@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### Authors: 2
+
+- [@dependabot[bot]](https://github.com/dependabot[bot])
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.2.6 (Wed Dec 23 2026)
 
 #### 🐛 Bug Fix
