@@ -1,3 +1,20 @@
+# 5.2.6 (Wed Dec 23 2026)
+
+#### 🐛 Bug Fix
+
+- Bump org.apache.tomcat:tomcat-catalina from 11.0.27 to 11.0.29 [#606](https://github.com/intuit/Tank/pull/606) ([@dependabot[bot]](https://github.com/dependabot[bot]) [@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+#### 🔩 Dependency Updates
+
+- Bump vite from 8.3.3 to 8.4.4 in /web/web_react [#605](https://github.com/intuit/Tank/pull/605) ([@dependabot[bot]](https://github.com/dependabot[bot]))
+
+#### Authors: 2
+
+- [@dependabot[bot]](https://github.com/dependabot[bot])
+- Kevin McGoldrick ([@kevin-mcgoldrick](https://github.com/kevin-mcgoldrick))
+
+---
+
 # 5.2.5 (Fri Dec 11 2026)
 
 #### 🐛 Bug Fix
