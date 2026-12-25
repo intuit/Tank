@@ -412,6 +412,11 @@ public class ReplayManager {
         }
         ObjectNode out = mapper.createObjectNode();
         out.put("runId", id);
+        JsonNode meta = readJson(runDir(id).resolve("run.json"));
+        if (meta != null) {
+            out.set("source", meta.get("source"));
+            out.set("started", meta.get("started"));
+        }
         out.put("n", n);
         ArrayNode results = out.putArray("results");
         int total = 0;

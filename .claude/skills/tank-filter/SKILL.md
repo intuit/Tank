@@ -107,7 +107,7 @@ Order matters when one value contains another: apply the longer value first.
 ## 6. Check
 
 Offer a replay: `replay` with `script_id`, the host variables as `variables`, and `wait: true`. A clean replay
-means the script is ready for a project. For failures, use the `tank-debug` skill when available, or
+means the script is ready for a project. For failures, use the `tank-debug` skill, or
 `get_replay_step` to read the failed step. If the replay shows a correlation was wrong, `restore_script_snapshot`
 with the snapshot from step 5 undoes it.
 

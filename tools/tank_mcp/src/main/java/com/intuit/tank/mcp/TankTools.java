@@ -55,6 +55,7 @@ public class TankTools {
     private final JsonMapper mapper;
     private final Map<String, ToolDef> tools = new LinkedHashMap<>();
     private final ReplayManager replays;
+    private final StepLocator locator;
 
     public TankTools(TankApi api, SnapshotStore snapshots, Path downloads, JsonMapper mapper) {
         this(api, snapshots, downloads, mapper, null);
@@ -67,6 +68,7 @@ public class TankTools {
         this.downloads = downloads;
         this.mapper = mapper;
         this.replays = replays;
+        this.locator = new StepLocator(api);
         registerDiscovery();
         registerScripts();
         registerStepOperations();
@@ -673,24 +675,27 @@ public class TankTools {
                             optInt(args, "timeout_seconds", 900));
                     String id = replays.start(spec);
                     boolean wait = args.path("wait").asBoolean(true);
-                    return replays.status(id, wait ? spec.timeoutSeconds() + 30 : 0, 20);
+                    return locate(replays.status(id, wait ? spec.timeoutSeconds() + 30 : 0, 20));
                 });
 
         add("get_replay", "Reports a replay's state, and once it has finished, its verdict, summary and failed steps. "
-                + "wait_seconds waits for it to finish first.",
+                + "Each failed step names the script it ran from (script {id, name}), its uuid and its position in "
+                + "that script, ready for edit_script_steps; n is the run's own step number. wait_seconds waits for "
+                + "it to finish first.",
                 Schema.object().string("run_id", "The run_id replay returned", true)
                         .integer("wait_seconds", "Wait up to this long for the run to finish (default 0)", false)
                         .integer("max_failed_steps", "Report at most this many failed steps (default 20)", false),
-                true, false, args -> replays.status(requireText(args, "run_id"), optInt(args, "wait_seconds", 0),
-                        optInt(args, "max_failed_steps", 20)));
+                true, false, args -> locate(replays.status(requireText(args, "run_id"), optInt(args, "wait_seconds", 0),
+                        optInt(args, "max_failed_steps", 20))));
 
         add("get_replay_step", "Returns everything a replay recorded for one step: the request and response with "
-                + "headers and bodies, the variables it changed, and validation errors. Use it to diagnose a failed step.",
+                + "headers and bodies, the variables it changed, and validation errors, with the script, uuid and "
+                + "position it ran from. Use it to diagnose a failed step.",
                 Schema.object().string("run_id", "The run", true)
                         .integer("step", "Step number n, as get_replay reports it", true)
                         .integer("max_chars", "Truncate each body to this many characters (default 4000)", false),
-                true, false, args -> replays.step(requireText(args, "run_id"), requireInt(args, "step"),
-                        optInt(args, "max_chars", 4000)));
+                true, false, args -> locate(replays.step(requireText(args, "run_id"), requireInt(args, "step"),
+                        optInt(args, "max_chars", 4000))));
 
         add("list_replays", "Lists recent replays, newest first, with their state and counts.",
                 Schema.object().integer("limit", "How many (default 20)", false),
@@ -704,6 +709,39 @@ public class TankTools {
         add("cancel_replay", "Stops a queued or running replay.",
                 Schema.object().string("run_id", "The run", true),
                 false, false, args -> mapper.getNodeFactory().booleanNode(replays.cancel(requireText(args, "run_id"))));
+    }
+
+    /**
+     * Adds to each failed step (get_replay) or to the step (get_replay_step) the script, uuid and position it ran
+     * from, so a fix can name the step. Never fails the call: a lookup error is reported beside the result.
+     */
+    private ObjectNode locate(ObjectNode result) {
+        boolean oneStep = result.has("results");
+        JsonNode failed = result.path("failedSteps");
+        if (!oneStep && (!failed.isArray() || failed.isEmpty())) {
+            return result;
+        }
+        try {
+            StepLocator.Layout layout = locator.layout(result.path("runId").asString(), Steps.text(result, "source"));
+            if (layout == null) {
+                return result; // a harness XML file: its steps have no uuids
+            }
+            if (oneStep) {
+                JsonNode first = result.path("results").path(0);
+                locator.annotate(result, layout, result.path("n").asInt(), Steps.text(first, "info"));
+            } else {
+                for (JsonNode step : failed) {
+                    locator.annotate((ObjectNode) step, layout, step.path("n").asInt(), Steps.text(step, "info"));
+                }
+            }
+            String stale = StepLocator.staleness(layout, Steps.text(result, "started"));
+            if (stale != null) {
+                result.put("locationWarning", stale);
+            }
+        } catch (RuntimeException e) {
+            result.put("locationError", "Could not map steps to the script: " + e.getMessage());
+        }
+        return result;
     }
 
     // ---------------------------------------------------------------- helpers
