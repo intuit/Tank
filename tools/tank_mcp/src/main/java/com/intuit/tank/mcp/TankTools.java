@@ -500,6 +500,51 @@ public class TankTools {
                     return analyzer.suggestFilters(exchanges(body, new int[] { 0 }), optText(args, "product_name"));
                 });
 
+        add("prepare_har", "Cleans a HAR saved from a browser before import_recording, writing a new file and never "
+                + "changing the original. Tank's import keeps every header, cookie and body it is given, so this "
+                + "removes, by default: requests to third-party services (analytics, ads, monitoring), static assets "
+                + "(scripts, styles, images, fonts), the recorded request cookies (a replay's cookie jar gets fresh "
+                + "ones), and credential values (password, secret, api key and similar fields in query strings, form "
+                + "and JSON bodies and headers), which become #{variables} to set in the project. Authorization "
+                + "headers are kept unless redact_authorization. Reports counts, hosts and variable names, never values.",
+                Schema.object().string("har_file", "Absolute path of the .har file", true)
+                        .string("out_file", "Where to write the result (default: <name>.prepared.har beside it)", false)
+                        .bool("remove_third_party", "Remove third-party services (default true)")
+                        .bool("remove_static", "Remove static assets (default true)")
+                        .strings("remove_hosts", "Also remove these hosts and their subdomains", false)
+                        .bool("strip_cookies", "Remove recorded request cookies (default true)")
+                        .bool("redact_credentials", "Replace credential values with #{variables} (default true)")
+                        .bool("redact_authorization", "Replace Authorization header values with #{authorization} (default false)")
+                        .bool("dry_run", "Only report what would change (default false)"),
+                false, false, args -> {
+                    Path in = Path.of(requireText(args, "har_file"));
+                    if (!Files.isRegularFile(in)) {
+                        throw new IllegalArgumentException("No such file: " + in);
+                    }
+                    String name = in.getFileName().toString().replaceFirst("(?i)\\.har$", "");
+                    Path out = optText(args, "out_file") != null ? Path.of(optText(args, "out_file"))
+                            : in.resolveSibling(name + ".prepared.har");
+                    if (out.toAbsolutePath().normalize().equals(in.toAbsolutePath().normalize())) {
+                        throw new IllegalArgumentException("out_file is the original HAR: give another path");
+                    }
+                    List<String> hosts = new ArrayList<>();
+                    args.path("remove_hosts").forEach(h -> hosts.add(h.asString()));
+                    HarPreparer.Options options = new HarPreparer.Options(
+                            args.path("remove_third_party").asBoolean(true), args.path("remove_static").asBoolean(true),
+                            hosts, args.path("strip_cookies").asBoolean(true), args.path("redact_credentials").asBoolean(true),
+                            args.path("redact_authorization").asBoolean(false));
+                    HarPreparer.Prepared prepared = new HarPreparer(mapper).prepare(mapper.readTree(Files.readString(in)), options);
+                    ObjectNode report = prepared.report();
+                    if (args.path("dry_run").asBoolean(false)) {
+                        report.put("written", false);
+                    } else {
+                        Files.writeString(out, mapper.writeValueAsString(prepared.har()));
+                        report.put("written", true);
+                        report.put("output", out.toAbsolutePath().toString());
+                    }
+                    return report;
+                });
+
         add("apply_correlation", "Makes a value a response hands out into a variable: adds an assignment to the source "
                 + "step (variable = the lookup, read after the response) and replaces the literal value, raw or "
                 + "URL-encoded, with #{variable} in every later step's URL, path, query strings, post data, headers, "

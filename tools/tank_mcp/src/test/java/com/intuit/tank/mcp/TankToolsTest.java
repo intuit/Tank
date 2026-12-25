@@ -426,4 +426,30 @@ public class TankToolsTest {
                 + "'variable':'token'}")).error().contains("no recorded response"));
         assertTrue(tank.requests("PUT", "/v2/scripts/9/steps").isEmpty());
     }
+
+    @Test
+    public void prepareHarWritesACleanCopyBesideTheOriginal() throws Exception {
+        String original = json("{'log':{'entries':[{'request':{'method':'POST','url':'https://app.example.com/login',"
+                + "'headers':[{'name':'Cookie','value':'s=1'}],'queryString':[],'cookies':[],'postData':{'mimeType':"
+                + "'application/json','text':'{\\'password\\':\\'pw\\'}'}},'response':{'status':200,'content':{}}},"
+                + "{'request':{'method':'GET','url':'https://www.googletagmanager.com/gtm.js','headers':[],'queryString':[],"
+                + "'cookies':[]},'response':{'status':200,'content':{'mimeType':'application/javascript'}}}]}}").toString();
+        Path har = Files.writeString(home.resolve("Journey.HAR"), original);
+
+        JsonNode dry = ok("prepare_har", "{'har_file':'" + har + "','dry_run':true}");
+        assertFalse(dry.get("written").asBoolean());
+        assertFalse(Files.exists(home.resolve("Journey.prepared.har")));
+
+        JsonNode out = ok("prepare_har", "{'har_file':'" + har + "'}");
+        Path written = Path.of(out.get("output").asString());
+        assertEquals(home.resolve("Journey.prepared.har").toAbsolutePath(), written);
+        JsonNode prepared = mapper.readTree(Files.readString(written));
+        assertEquals(1, prepared.path("log").path("entries").size());
+        assertTrue(prepared.toString().contains("#{password}"));
+        assertEquals(original, Files.readString(har), "the original is untouched");
+        assertTrue(tank.requests.isEmpty(), "nothing goes to Tank");
+
+        assertTrue(tools.call("prepare_har", json("{'har_file':'" + har + "','out_file':'" + har + "'}")).error()
+                .contains("original"));
+    }
 }

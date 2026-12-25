@@ -30,7 +30,7 @@ public class TankMcpServerTest {
     @Test
     public void everyToolIsRegisteredWithASchemaAndHints() {
         List<SyncToolSpecification> specs = TankMcpServer.specifications(tools("http://localhost:1"), mapper);
-        assertEquals(26, specs.size());
+        assertEquals(27, specs.size());
         for (SyncToolSpecification spec : specs) {
             McpSchema.Tool tool = spec.tool();
             assertEquals("object", tool.inputSchema().get("type"), tool.name());
@@ -49,7 +49,7 @@ public class TankMcpServerTest {
             TankTools tools = new TankTools(new TankApi("http://localhost:1", "tok", mapper), new SnapshotStore(home, mapper),
                     home, mapper, replays);
             List<String> names = tools.tools().stream().map(TankTools.ToolDef::name).toList();
-            assertEquals(32, names.size());
+            assertEquals(33, names.size());
             assertTrue(names.containsAll(List.of("replay", "get_replay", "get_replay_step", "list_replays",
                     "get_replay_files", "cancel_replay")));
         } finally {
