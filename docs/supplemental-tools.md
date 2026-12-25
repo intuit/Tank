@@ -1,6 +1,6 @@
 # Supplemental Tools
 
-Tank ships four tools that run on your own machine, alongside the controller:
+Tank ships five tools that run on your own machine, alongside the controller:
 
 | Tool | File | What it does |
 |---|---|---|
@@ -8,6 +8,7 @@ Tank ships four tools that run on your own machine, alongside the controller:
 | [Script Filter Editor](#script-filter-editor) | `Tank-Script-Runner-all.jar` | Writes and tests external (JavaScript) filters against a Tank XML script |
 | [Tank Proxy](#tank-proxy-recorder) | `Tank-Proxy-pkg.zip` | Records a browser session as a Tank XML script to upload |
 | [API Test Harness](#api-test-harness) | `apiharness-1.0-all.jar` | The agent's harness, for running a harness XML file locally from the command line |
+| [Tank MCP Server](#tank-mcp-server) | `Tank-MCP-all.jar` | Gives an AI assistant tools to read, filter and fix Tank scripts |
 
 All of them need Java 21 or later. Each one is built with the controller that serves it, so download them from the controller you use.
 
@@ -28,6 +29,7 @@ Scripts and CI jobs can download each tool from the [REST API](api/index.md) wit
 | Script Filter Editor | `GET /v2/tools/script-runner` | `Tank-Script-Runner-all.jar` |
 | Tank Proxy | `GET /v2/tools/proxy` | `Tank-Proxy-pkg.zip` |
 | API Test Harness | `GET /v2/tools/api-harness` | `apiharness-1.0-all.jar` |
+| Tank MCP Server | `GET /v2/tools/mcp` | `Tank-MCP-all.jar` |
 
 ```bash
 curl -fsS -H "Authorization: Bearer $TANK_TOKEN" -o Tank-Debugger-all.jar <tank_url>/v2/tools/debugger
@@ -208,6 +210,54 @@ java -jar apiharness-1.0-all.jar -tp=<test plan file> [options]
 | `-t` | Trace: print each request |
 
 The harness's other options (`-http`, `-token`, `-jobId` and so on) are how a controller starts an agent, and are not needed for a local run.
+
+## Tank MCP Server
+`Tank-MCP-all.jar` is a [Model Context Protocol](https://modelcontextprotocol.io) server. It lets an AI assistant, such as Claude Code, work with Tank scripts and filters through the REST API. The assistant can read a script, search and replace in its steps, preview and apply filters, edit steps, and import a HAR recording. The server runs on your machine over stdio and acts with your API token, so it can do only what your user can do.
+
+Configure it with environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `TANK_URL` | Tank controller URL, with its context path if it has one (required) |
+| `TANK_TOKEN` | Your API token (required) |
+| `TANK_MCP_HOME` | Where snapshots and downloads are kept (default `~/.tank-mcp`) |
+
+To add it to Claude Code:
+
+```bash
+claude mcp add tank --env TANK_URL=https://tank.example.com --env TANK_TOKEN="$TANK_TOKEN" \
+    -- java -jar /path/to/Tank-MCP-all.jar
+```
+
+Or add it to a project's `.mcp.json`. Claude Code expands `${TANK_TOKEN}` from your environment, so the token stays out of the file:
+
+```json
+{
+  "mcpServers": {
+    "tank": {
+      "command": "java",
+      "args": ["-jar", "/path/to/Tank-MCP-all.jar"],
+      "env": { "TANK_URL": "https://tank.example.com", "TANK_TOKEN": "${TANK_TOKEN}" }
+    }
+  }
+}
+```
+
+If the `java` on your `PATH` is older than 21, set `command` to the full path of a Java 21+ `bin/java`.
+
+| Tools | What they do |
+|---|---|
+| `list_projects`, `get_project`, `list_scripts` | Find projects and scripts |
+| `get_script_steps`, `get_step_response` | Read a script, one line per step or in full, and a step's recorded response |
+| `search_steps`, `replace_in_steps`, `validate_script` | Search, replace (preview, or save) and check a script |
+| `edit_script_steps` | Set fields on steps, delete steps and insert steps, then save |
+| `list_filters`, `get_filter`, `list_filter_groups`, `get_filter_group` | Read filters and filter groups |
+| `create_filter`, `update_filter`, `create_filter_group`, `update_filter_group` | Write filters and filter groups |
+| `preview_filters`, `apply_filters_to_script` | Show what filters would change, or apply them to a saved script |
+| `import_recording`, `copy_script`, `download_script` | Import a HAR or proxy recording, copy a script, save a script as Tank XML or harness XML |
+| `restore_script_snapshot` | Undo a change |
+
+Changes to a script are made in place. Before every change, the server saves the script as it was to `TANK_MCP_HOME/snapshots/<scriptId>/`, and returns that file's path with a diff of the change. `restore_script_snapshot` puts a snapshot back. Edits that pass the `modified` value they read are refused if someone else saved the script since. The server never returns your token, and it logs only to stderr.
 
 ## Jenkins plugin (not built)
 `tools/jenkins_plugin` holds the source of an old Jenkins plugin that started a Tank Proxy before a build and stopped it afterwards. It is not part of any build (its module is commented out in `tools/pom.xml`) and is not shipped. To run Tank from Jenkins, download the tools with an [API token](#with-an-api-token) and use the debugger's [headless mode](#headless-mode) or the [REST API](api/index.md).

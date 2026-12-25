@@ -51,6 +51,13 @@ public class ToolsController {
         return download("Tank-Debugger-all.jar");
     }
 
+    @GetMapping(value = "/mcp", produces = { MediaType.APPLICATION_OCTET_STREAM_VALUE })
+    @Operation(summary = "Download the Tank MCP server",
+            description = "Returns Tank-MCP-all.jar built with this Tank version: a stdio MCP server that gives AI assistants tools for Tank scripts and filters")
+    public ResponseEntity<Resource> getMcpServer() {
+        return download("Tank-MCP-all.jar");
+    }
+
     @GetMapping(value = "/script-runner", produces = { MediaType.APPLICATION_OCTET_STREAM_VALUE })
     @Operation(summary = "Download the script filter editor", description = "Returns Tank-Script-Runner-all.jar built with this Tank version")
     public ResponseEntity<Resource> getScriptRunner() {

@@ -1,0 +1,14 @@
+<Configuration status="WARN">
+    <!-- stdout carries the MCP protocol: every log line goes to stderr -->
+    <Appenders>
+        <Console name="stderr" target="SYSTEM_ERR">
+            <PatternLayout pattern="[%-5level] %d{HH:mm:ss} %c{1} - %msg%n"/>
+        </Console>
+    </Appenders>
+    <Loggers>
+        <Root level="warn">
+            <AppenderRef ref="stderr"/>
+        </Root>
+        <Logger name="com.intuit.tank.mcp" level="info"/>
+    </Loggers>
+</Configuration>

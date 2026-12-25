@@ -72,6 +72,13 @@
                       </includes>
                       <targetPath>${project.build.directory}/tank/tools</targetPath>
                     </resource>
+                    <resource>
+                      <directory>${project.parent.parent.basedir}/tools/tank_mcp/target</directory>
+                      <includes>
+                        <include>Tank-MCP-all.jar</include>
+                      </includes>
+                      <targetPath>${project.build.directory}/tank/tools</targetPath>
+                    </resource>
                   </resources>
                 </configuration>
               </execution>

@@ -35,6 +35,15 @@ export const TOOLS = [
     description: 'The agent’s harness, for running a script locally from the command line while debugging it.',
     run: 'java -jar apiharness-1.0-all.jar',
   },
+  {
+    file: 'Tank-MCP-all.jar',
+    endpoint: 'mcp',
+    name: 'Tank MCP server',
+    description:
+      'Gives an AI assistant such as Claude Code tools to read, filter and fix scripts with your API token. ' +
+      'Set TANK_URL and TANK_TOKEN and add it to your assistant as a stdio MCP server.',
+    run: 'claude mcp add tank --env TANK_URL=… --env TANK_TOKEN=… -- java -jar Tank-MCP-all.jar',
+  },
 ];
 
 /** Whether the war has the file: a release build copies the tools in, a development build doesn't */
