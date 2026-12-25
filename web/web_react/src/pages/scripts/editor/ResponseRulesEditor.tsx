@@ -207,7 +207,7 @@ function LocationPicker({
 }
 
 function placeholderFor(location: Location): string {
-  return location === 'Body' ? '$.status or /cart/id' : location === 'Header' ? 'X-Request-Id' : 'sessionId';
+  return location === 'Body' ? '/status or /data/items[1]/id' : location === 'Header' ? 'X-Request-Id' : 'sessionId';
 }
 
 /** Problems that would make the agent skip a rule */

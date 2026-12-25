@@ -257,11 +257,16 @@ If the `java` on your `PATH` is older than 21, set `command` to the full path of
 | `preview_filters`, `apply_filters_to_script` | Show what filters would change, or apply them to a saved script |
 | `import_recording`, `copy_script`, `download_script` | Import a HAR or proxy recording, copy a script, save a script as Tank XML or harness XML |
 | `restore_script_snapshot` | Undo a change |
+| `analyze_script`, `suggest_filters`, `apply_correlation` | Find what a script or HAR needs before a load test (hosts to parameterize, third-party services, static assets, browser headers, recorded credentials, values to correlate), draft filters for it, and turn a value a response hands out into a variable everywhere later requests send it |
 | `replay`, `get_replay`, `get_replay_step`, `list_replays`, `get_replay_files`, `cancel_replay` | Replay a project, saved script or harness XML file with the [headless debugger](#headless-mode), and read the verdict, each failed step's cause, and any step's full request and response |
 
 Changes to a script are made in place. Before every change, the server saves the script as it was to `TANK_MCP_HOME/snapshots/<scriptId>/`, and returns that file's path with a diff of the change. `restore_script_snapshot` puts a snapshot back. Edits that pass the `modified` value they read are refused if someone else saved the script since. The server never returns your token, and it logs only to stderr.
 
 A replay runs the headless debugger in its own process, in its own directory under `TANK_MCP_HOME/runs/`, and sends real requests to the hosts in the script. The token is passed to it in the environment, not on its command line. Up to 8 replays run at once; the rest wait. Each result has a verdict: PASS, PASS WITH WARNINGS (a clean run whose debugger log has warnings), FAIL (a failed step, or an unfiltered script) or ERROR (the debugger could not run).
+
+`analyze_script` reads the recorded responses from Tank, so it takes a while on a large script; `max_responses` limits how many it reads. JSON lookups it suggests use the agent's syntax: a slash path such as `/data/items[1]/id`, with arrays counted from 1. Correlations it finds in HTML pages or redirects have no lookup the agent can run, and are left to you.
+
+The repository's `.claude` folder has Claude Code instructions that use these tools: the `validate-project` skill replays projects and reports the results, the `tank-filter` skill takes a recording through analysis, filters and correlation with your approval at each step, and the `tank-correlation-analyst` subagent reviews a large script's correlations without filling the conversation.
 
 ## Jenkins plugin (not built)
 `tools/jenkins_plugin` holds the source of an old Jenkins plugin that started a Tank Proxy before a build and stopped it afterwards. It is not part of any build (its module is commented out in `tools/pom.xml`) and is not shipped. To run Tank from Jenkins, download the tools with an [API token](#with-an-api-token) and use the debugger's [headless mode](#headless-mode) or the [REST API](api/index.md).

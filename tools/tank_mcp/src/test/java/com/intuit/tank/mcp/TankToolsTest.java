@@ -264,4 +264,166 @@ public class TankToolsTest {
         ok("list_projects", "{'query':'UC1 PROD'}");
         assertEquals("page=0&size=50&q=UC1+PROD", tank.requests("GET", "/v2/projects").get(0).query());
     }
+
+    // ---------------------------------------------------------------- analysis and correlation
+
+    private static final String JWT = "eyJhbGciOiJIUzI1NiJ9.payload.sig";
+
+    /** Script 9: a login whose response hands out a token, a csrf header and a session cookie, then a call using them */
+    private void loginScript() {
+        AtomicReference<String> doc = new AtomicReference<>(json("{'id':9,'name':'login','modified':'2026-12-01T00:00:00Z','steps':["
+                + "{'uuid':'login','type':'request','method':'POST','url':'https://app.example.com/api/login',"
+                + "'hostname':'app.example.com','protocol':'https','simplePath':'/api/login','mimetype':'application/json',"
+                + "'responseheaders':[{'key':'X-Csrf-Token','value':'Rotated456Token'}],"
+                + "'responseCookies':[{'key':'SESSION','value':'s3ss10nV4lu3xyz'}]},"
+                + "{'uuid':'profile','type':'request','method':'GET','url':'https://app.example.com/api/me?tok=" + JWT + "',"
+                + "'hostname':'app.example.com','protocol':'https','simplePath':'/api/me','mimetype':'application/json',"
+                + "'queryStrings':[{'key':'tok','value':'" + JWT + "'}],"
+                + "'requestheaders':[{'key':'Authorization','value':'Bearer " + JWT + "'},"
+                + "{'key':'X-Csrf-Token','value':'Rotated456Token'},{'key':'Cookie','value':'SESSION=s3ss10nV4lu3xyz'}],"
+                + "'requestCookies':[{'key':'SESSION','value':'s3ss10nV4lu3xyz'}]}]}").toString());
+        tank.on("GET /v2/scripts/9/steps", r -> new Response(200, doc.get()));
+        tank.on("PUT /v2/scripts/9/steps", r -> {
+            ObjectNode put = (ObjectNode) mapper.readTree(r.body());
+            put.put("modified", "2026-12-02T00:00:00Z");
+            doc.set(put.toString());
+            return new Response(200, doc.get());
+        });
+        tank.on("GET /v2/scripts/9/steps/login/response", 200, "{\"data\":{\"token\":\"" + JWT + "\"}}");
+        tank.on("GET /v2/scripts/9/steps/profile/response", 404, "no response");
+    }
+
+    private JsonNode correlation(JsonNode analysis, String variable) {
+        for (JsonNode c : analysis.get("correlations")) {
+            if (c.get("variable").asString().equals(variable)) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    @Test
+    public void analyzeScriptReadsTheRecordedResponsesAndFindsCorrelations() {
+        loginScript();
+        JsonNode out = ok("analyze_script", "{'script_id':9}");
+        assertEquals(2, out.get("responsesRead").asInt(), "a 404 counts as read and is no error");
+        assertEquals(2, out.get("requestsWithoutValidation").asInt());
+
+        JsonNode token = correlation(out, "token");
+        assertEquals("login", token.get("source").get("uuid").asString());
+        assertEquals("/data/token", token.get("source").get("lookup").asString());
+        assertEquals("apply_correlation", token.get("applyWith").asString());
+        assertEquals(2, token.get("useCount").asInt(), "the query string and the Authorization header");
+        assertEquals("profile", token.get("uses").get(0).get("uuid").asString());
+
+        assertEquals("headerAssignment", correlation(out, "X_Csrf_Token").get("assignment").get("type").asString());
+        assertEquals(null, correlation(out, "SESSION"), "the cookie jar sends it back");
+    }
+
+    @Test
+    public void analyzeScriptLimitsTheResponsesItReads() {
+        loginScript();
+        JsonNode out = ok("analyze_script", "{'script_id':9,'max_responses':0}");
+        assertEquals(0, out.get("responsesRead").asInt());
+        assertTrue(tank.requests("GET", "/v2/scripts/9/steps/login/response").isEmpty());
+        assertEquals(null, correlation(out, "token"), "the token is only in a body it didn't read");
+    }
+
+    @Test
+    public void analyzeTakesAHarFileOrAScriptButNotBoth() throws Exception {
+        Path har = Files.writeString(home.resolve("rec.har"), json("{'log':{'entries':["
+                + "{'request':{'method':'GET','url':'https://app.example.com/a','headers':[],'queryString':[],'cookies':[]},"
+                + "'response':{'status':200,'headers':[],'cookies':[],'content':{'mimeType':'application/json','text':'{\\'id\\':\\'abc123def456\\'}'}}},"
+                + "{'request':{'method':'GET','url':'https://app.example.com/b/abc123def456','headers':[],'queryString':[],'cookies':[]},"
+                + "'response':{'status':200,'headers':[],'cookies':[],'content':{'mimeType':'text/plain'}}}]}}").toString());
+        JsonNode out = ok("analyze_script", "{'har_file':'" + har + "'}");
+        assertEquals(2, out.get("requests").asInt());
+        assertEquals("/id", correlation(out, "id").get("source").get("lookup").asString());
+        assertFalse(out.has("requestsWithoutValidation"), "a HAR has no validations to count");
+        assertTrue(tank.requests.isEmpty(), "a HAR is analyzed without Tank");
+
+        assertTrue(tools.call("analyze_script", json("{'script_id':9,'har_file':'" + har + "'}")).error().contains("exactly one"));
+        assertTrue(tools.call("analyze_script", json("{}")).error().contains("exactly one"));
+        assertTrue(tools.call("analyze_script", json("{'har_file':'/no/such.har'}")).error().contains("No such file"));
+    }
+
+    @Test
+    public void suggestFiltersNeedsNoRecordedResponses() {
+        loginScript();
+        JsonNode out = ok("suggest_filters", "{'script_id':9,'product_name':'Widget'}");
+        JsonNode host = out.get("filters").get(0).get("filter");
+        assertEquals("app\\.example\\.com", host.get("conditions").get(0).get("value").asString());
+        assertEquals("#{host}", host.get("actions").get(0).get("value").asString(), "one first-party host is just host");
+        assertEquals("Widget", host.get("productName").asString());
+        assertEquals("host", out.get("projectVariables").get(0).get("name").asString());
+        assertTrue(tank.requests("GET", "/v2/scripts/9/steps/login/response").isEmpty());
+        assertTrue(tank.requests("POST", "/v2/filters").isEmpty(), "drafts only");
+    }
+
+    @Test
+    public void applyCorrelationDryRunReadsTheValueAndSavesNothing() {
+        loginScript();
+        JsonNode out = ok("apply_correlation", "{'script_id':9,'source_uuid':'login','location':'body','lookup':'/data/token',"
+                + "'variable':'token','dry_run':true}");
+        assertFalse(out.get("saved").asBoolean());
+        assertEquals(3, out.get("replacements").asInt(), "url, query string value and Authorization header");
+        assertFalse(out.get("value").asString().contains("sig"), "the value is only previewed");
+        assertTrue(tank.requests("PUT", "/v2/scripts/9/steps").isEmpty());
+        assertEquals(2, out.get("diff").get("changedSteps").asInt());
+    }
+
+    @Test
+    public void applyCorrelationSnapshotsAddsTheAssignmentAndReplacesLaterUses() throws Exception {
+        loginScript();
+        JsonNode out = ok("apply_correlation", "{'script_id':9,'source_uuid':'login','lookup':'/data/token','variable':'token'}");
+        assertTrue(Files.exists(Path.of(out.get("snapshot").asString())));
+        assertTrue(out.get("snapshot").asString().contains("correlate-token"));
+
+        JsonNode steps = mapper.readTree(tank.requests("PUT", "/v2/scripts/9/steps").get(0).body()).get("steps");
+        JsonNode assignment = steps.get(0).get("responseData").get(0);
+        assertEquals("token", assignment.get("key").asString());
+        assertEquals("=/data/token", assignment.get("value").asString());
+        assertEquals("bodyAssignment", assignment.get("type").asString());
+        assertEquals("POST_REQUEST", assignment.get("phase").asString());
+        assertEquals("https://app.example.com/api/me?tok=#{token}", steps.get(1).get("url").asString());
+        assertEquals("Bearer #{token}", steps.get(1).get("requestheaders").get(0).get("value").asString());
+        assertFalse(steps.get(1).toString().contains(JWT));
+
+        // a second run updates the assignment instead of adding another, and finds nothing left to replace
+        Result again = tools.call("apply_correlation", json("{'script_id':9,'source_uuid':'login','lookup':'/data/token',"
+                + "'variable':'token','value':'" + JWT + "'}"));
+        assertTrue(again.error().contains("nothing to correlate"), again.error());
+    }
+
+    @Test
+    public void applyCorrelationFromAResponseHeader() {
+        loginScript();
+        JsonNode out = ok("apply_correlation", "{'script_id':9,'source_uuid':'login','location':'header',"
+                + "'lookup':'x-csrf-token','variable':'csrf','dry_run':true}");
+        assertEquals(1, out.get("replacements").asInt());
+        assertTrue(out.get("diff").toString().contains("headerAssignment"), out.get("diff").toString());
+    }
+
+    @Test
+    public void aCookieIsLeftToTheCookieJar() {
+        loginScript();
+        Result result = tools.call("apply_correlation", json("{'script_id':9,'source_uuid':'login','location':'cookie',"
+                + "'lookup':'SESSION','variable':'session'}"));
+        assertTrue(result.error().contains("nothing to correlate"), "neither the cookie nor the Cookie header is replaced");
+        assertTrue(tank.requests("PUT", "/v2/scripts/9/steps").isEmpty());
+    }
+
+    @Test
+    public void applyCorrelationRefusesBadInput() {
+        loginScript();
+        assertTrue(tools.call("apply_correlation", json("{'script_id':9,'source_uuid':'nope','lookup':'/data/token',"
+                + "'variable':'token'}")).error().contains("No step with uuid nope"));
+        assertTrue(tools.call("apply_correlation", json("{'script_id':9,'source_uuid':'login','lookup':'/data/token',"
+                + "'variable':'1bad-name'}")).error().contains("letters, digits"));
+        assertTrue(tools.call("apply_correlation", json("{'script_id':9,'source_uuid':'login','lookup':'/data/missing',"
+                + "'variable':'token'}")).error().contains("finds nothing"));
+        assertTrue(tools.call("apply_correlation", json("{'script_id':9,'source_uuid':'profile','lookup':'/data/token',"
+                + "'variable':'token'}")).error().contains("no recorded response"));
+        assertTrue(tank.requests("PUT", "/v2/scripts/9/steps").isEmpty());
+    }
 }

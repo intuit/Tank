@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import com.intuit.tank.mcp.TankApi.TankApiException;
 
@@ -70,6 +71,7 @@ public class TankTools {
         registerScripts();
         registerStepOperations();
         registerFilters();
+        registerAnalysis();
         if (replays != null) {
             registerReplays();
         }
@@ -424,6 +426,217 @@ public class TankTools {
                     out.set("diff", Steps.diff(before.path("steps"), after.path("steps"), mapper));
                     return out;
                 });
+    }
+
+    // ---------------------------------------------------------------- analysis
+
+    private final ScriptAnalyzer analyzer = new ScriptAnalyzer(JsonMapper.builder().build());
+
+    private List<ScriptAnalyzer.Exchange> exchanges(JsonNode args, int[] responsesRead) throws IOException {
+        boolean script = args.hasNonNull("script_id");
+        boolean har = optText(args, "har_file") != null;
+        if (script == har) {
+            throw new IllegalArgumentException("Give exactly one of script_id and har_file");
+        }
+        if (har) {
+            Path file = Path.of(optText(args, "har_file"));
+            if (!Files.isRegularFile(file)) {
+                throw new IllegalArgumentException("No such file: " + file);
+            }
+            return analyzer.fromHar(mapper.readTree(Files.readString(file)));
+        }
+        int id = requireInt(args, "script_id");
+        JsonNode doc = api.getJson("/v2/scripts/" + id + "/steps");
+        return analyzer.fromScript(doc.path("steps"), uuid -> recordedResponse(id, uuid),
+                optInt(args, "max_responses", 300), responsesRead);
+    }
+
+    /** A step's recorded response body, or null when there is none */
+    private String recordedResponse(int scriptId, String uuid) {
+        try {
+            return api.getText("/v2/scripts/" + scriptId + "/steps/" + uuid + "/response");
+        } catch (TankApiException e) {
+            if (e.status() == 404) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    private void registerAnalysis() {
+        add("analyze_script", "Analyzes a saved script (script_id) or a HAR file before import (har_file) for what a "
+                + "load test needs: hosts (first-party, third-party service, other, or already parameterized), static "
+                + "assets, browser and tracing headers to strip, credentials in the recording (keys only), and "
+                + "correlations: values a response handed out (JSON body, header, cookie, hidden HTML input, redirect) "
+                + "that later requests send back literally. Each correlation has the variable to create, the source "
+                + "step and lookup, the steps that use it, and the assignment to add. Reads recorded responses from "
+                + "Tank, so a large script takes a while.",
+                Schema.object().integer("script_id", "A saved script", false)
+                        .string("har_file", "Absolute path of a .har file", false)
+                        .integer("max_responses", "Read at most this many recorded responses (default 300)", false),
+                true, false, args -> {
+                    int[] read = { 0 };
+                    List<ScriptAnalyzer.Exchange> exchanges = exchanges(args, read);
+                    ObjectNode out = analyzer.analyze(exchanges, args.hasNonNull("script_id"));
+                    if (args.hasNonNull("script_id")) {
+                        out.put("responsesRead", read[0]);
+                    }
+                    return out;
+                });
+
+        add("suggest_filters", "Drafts reusable filters for a script or HAR: one per first-party host to replace it "
+                + "with a #{variable} (which passes the debugger's hostname check), one to remove third-party services, "
+                + "one to remove static assets, one to strip browser and tracing headers. Returns the filter JSON for "
+                + "create_filter and the project variables to set. Creates nothing.",
+                Schema.object().integer("script_id", "A saved script", false)
+                        .string("har_file", "Absolute path of a .har file", false)
+                        .string("product_name", "Product to set on the filters", false),
+                true, false, args -> {
+                    ObjectNode body = mapper.createObjectNode();
+                    body.setAll((ObjectNode) args);
+                    body.put("max_responses", 0); // filters don't need the responses
+                    return analyzer.suggestFilters(exchanges(body, new int[] { 0 }), optText(args, "product_name"));
+                });
+
+        add("apply_correlation", "Makes a value a response hands out into a variable: adds an assignment to the source "
+                + "step (variable = the lookup, read after the response) and replaces the literal value, raw or "
+                + "URL-encoded, with #{variable} in every later step's URL, path, query strings, post data, headers, "
+                + "cookies and body. Take source_uuid, location, lookup and variable from an analyze_script correlation. "
+                + "Snapshots the script first. With dry_run it only returns the diff.",
+                Schema.object().integer("script_id", "Script id", true)
+                        .string("source_uuid", "uuid of the step whose response has the value", true)
+                        .enumeration("location", "Where the value is in that response", List.of("body", "header", "cookie"))
+                        .string("lookup", "For body, a path such as /data/token (arrays from 1); for header or cookie, its name", true)
+                        .string("variable", "Variable name: letters, digits and underscores", true)
+                        .string("value", "The literal value to replace; read from the recorded response when left out", false)
+                        .bool("dry_run", "Only return the diff (default false)"),
+                false, true, args -> {
+                    int id = requireInt(args, "script_id");
+                    String sourceUuid = requireText(args, "source_uuid");
+                    String location = Optional.ofNullable(optText(args, "location")).orElse("body");
+                    String lookup = requireText(args, "lookup");
+                    String variable = requireText(args, "variable");
+                    if (!variable.matches("[A-Za-z][A-Za-z0-9_]*")) {
+                        throw new IllegalArgumentException("variable must be letters, digits and underscores, starting with a letter");
+                    }
+                    JsonNode doc = api.getJson("/v2/scripts/" + id + "/steps");
+                    JsonNode steps = doc.path("steps");
+                    int sourceIndex = -1;
+                    for (int i = 0; i < steps.size(); i++) {
+                        if (sourceUuid.equals(Steps.text(steps.get(i), "uuid"))) {
+                            sourceIndex = i;
+                        }
+                    }
+                    if (sourceIndex < 0) {
+                        throw new IllegalArgumentException("No step with uuid " + sourceUuid);
+                    }
+                    String value = optText(args, "value");
+                    if (value == null) {
+                        value = recordedValue(id, steps.get(sourceIndex), location, lookup);
+                    }
+                    ArrayNode edited = (ArrayNode) steps.deepCopy();
+                    addAssignment((ObjectNode) edited.get(sourceIndex), variable, location, lookup);
+                    int replaced = 0;
+                    for (int i = sourceIndex + 1; i < edited.size(); i++) {
+                        replaced += replaceLiteral((ObjectNode) edited.get(i), value, "#{" + variable + "}", !"cookie".equals(location));
+                    }
+                    if (replaced == 0) {
+                        throw new IllegalArgumentException("No later step sends the value " + ScriptAnalyzer.preview(value)
+                                + " literally; nothing to correlate");
+                    }
+                    ObjectNode out = previewOrSave(id, doc, edited, !args.path("dry_run").asBoolean(false), "correlate-" + variable);
+                    out.put("variable", variable);
+                    out.put("value", ScriptAnalyzer.preview(value));
+                    out.put("replacements", replaced);
+                    return out;
+                });
+    }
+
+    /** Reads the value a lookup gives in a step's recorded response */
+    private String recordedValue(int scriptId, JsonNode step, String location, String lookup) {
+        String value = null;
+        if ("body".equals(location)) {
+            String body = recordedResponse(scriptId, Steps.text(step, "uuid"));
+            if (body == null) {
+                throw new IllegalArgumentException("The source step has no recorded response; pass value");
+            }
+            try {
+                value = ScriptAnalyzer.evaluateJsonLookup(mapper.readTree(body.strip()), lookup);
+            } catch (RuntimeException e) {
+                throw new IllegalArgumentException("The source step's recorded response is not JSON; pass value");
+            }
+        } else {
+            String field = "header".equals(location) ? "responseheaders" : "responseCookies";
+            for (JsonNode kv : step.path(field)) {
+                if (lookup.equalsIgnoreCase(String.valueOf(Steps.text(kv, "key")))) {
+                    value = Steps.text(kv, "value");
+                }
+            }
+        }
+        if (value == null || value.isEmpty()) {
+            throw new IllegalArgumentException("The lookup " + lookup + " finds nothing in the source step's recorded " + location);
+        }
+        return value;
+    }
+
+    private void addAssignment(ObjectNode step, String variable, String location, String lookup) {
+        ArrayNode data = step.path("responseData").isArray() ? (ArrayNode) step.get("responseData") : step.putArray("responseData");
+        ObjectNode assignment = null;
+        for (JsonNode d : data) {
+            if (variable.equals(Steps.text(d, "key")) && String.valueOf(Steps.text(d, "type")).endsWith("Assignment")) {
+                assignment = (ObjectNode) d;
+            }
+        }
+        if (assignment == null) {
+            assignment = data.addObject();
+        }
+        assignment.put("key", variable);
+        assignment.put("value", "=" + lookup);
+        assignment.put("type", switch (location) {
+            case "header" -> "headerAssignment";
+            case "cookie" -> "cookieAssignment";
+            default -> "bodyAssignment";
+        });
+        assignment.put("phase", "POST_REQUEST");
+    }
+
+    /** Replaces the value in a request's fields and key/value lists; returns how many fields changed */
+    private static int replaceLiteral(ObjectNode step, String value, String replacement, boolean cookies) {
+        int count = 0;
+        for (String field : List.of("url", "simplePath", "label", "payload")) {
+            count += replaceIn(step, field, value, replacement);
+        }
+        List<String> lists = new ArrayList<>(List.of("queryStrings", "postDatas", "requestheaders"));
+        if (cookies) {
+            lists.add("requestCookies");
+        }
+        for (String list : lists) {
+            for (JsonNode item : step.path(list)) {
+                // the agent's cookie jar sends cookies, also the ones a recorded Cookie header carried
+                boolean cookieHeader = "requestheaders".equals(list) && "cookie".equalsIgnoreCase(String.valueOf(Steps.text(item, "key")));
+                if (item instanceof ObjectNode o && (cookies || !cookieHeader)) {
+                    count += replaceIn(o, "value", value, replacement);
+                }
+            }
+        }
+        return count;
+    }
+
+    private static int replaceIn(ObjectNode node, String field, String value, String replacement) {
+        JsonNode current = node.get(field);
+        if (current == null || !current.isString()) {
+            return 0;
+        }
+        String text = current.asString();
+        String changed = text;
+        for (String form : ScriptAnalyzer.forms(value)) {
+            changed = changed.replace(form, replacement);
+        }
+        if (changed.equals(text)) {
+            return 0;
+        }
+        node.put(field, changed);
+        return 1;
     }
 
     // ---------------------------------------------------------------- replays

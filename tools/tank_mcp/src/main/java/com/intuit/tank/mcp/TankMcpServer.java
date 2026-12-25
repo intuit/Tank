@@ -7,6 +7,7 @@
  */
 package com.intuit.tank.mcp;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -47,8 +48,11 @@ public final class TankMcpServer {
             Steps are numbered from 1 and identified by uuid. Read a script with get_script_steps (summary first,
             then view=full for the steps you need). Tools that change a script save a snapshot first and return its
             path: tell the user the path, and undo with restore_script_snapshot. Preview with preview_filters or
-            replace_in_steps before saving. Tank variables are written #{name}. replay sends real requests to the
-            hosts in the script: replay only what the user asked for.""";
+            replace_in_steps before saving. Tank variables are written #{name}. A fresh recording goes through
+            analyze_script, suggest_filters (drafts only), create_filter, preview_filters, apply_filters_to_script,
+            then apply_correlation (dry_run first); create nothing the user hasn't approved. JSON lookups are slash
+            paths with arrays from 1 (/data/items[1]/id), never JSONPath. replay sends real requests to the hosts
+            in the script: replay only what the user asked for.""";
 
     private TankMcpServer() {
     }
@@ -78,7 +82,10 @@ public final class TankMcpServer {
         TankTools tools = new TankTools(api, new SnapshotStore(home.resolve("snapshots"), mapper), home.resolve("downloads"),
                 mapper, replays);
 
-        McpSyncServer server = McpServer.sync(new StdioServerTransportProvider(McpJsonDefaults.getMapper()))
+        // the client closing stdin means it is done with this server: exit, or the process lingers
+        CountDownLatch done = new CountDownLatch(1);
+        InputStream in = signalingEndOfInput(System.in, done::countDown);
+        McpSyncServer server = McpServer.sync(new StdioServerTransportProvider(McpJsonDefaults.getMapper(), in, System.out))
                 .serverInfo("tank", version())
                 .instructions(INSTRUCTIONS)
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build())
@@ -86,13 +93,55 @@ public final class TankMcpServer {
                 .build();
         LOG.info("Tank MCP server {} started for {}", version(), api.baseUrl());
 
-        CountDownLatch done = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             replays.shutdown();
             server.closeGracefully();
             done.countDown();
         }));
         done.await();
+        LOG.info("Input closed; stopping");
+        System.exit(0); // runs the shutdown hook, which cancels running replays
+    }
+
+    /** Passes reads through, and calls onEnd the first time the stream ends or fails */
+    static InputStream signalingEndOfInput(InputStream in, Runnable onEnd) {
+        return new FilterInputStream(in) {
+            private boolean ended;
+
+            private int check(int result) {
+                if (result == -1) {
+                    end();
+                }
+                return result;
+            }
+
+            private synchronized void end() {
+                if (!ended) {
+                    ended = true;
+                    onEnd.run();
+                }
+            }
+
+            @Override
+            public int read() throws IOException {
+                try {
+                    return check(super.read());
+                } catch (IOException e) {
+                    end();
+                    throw e;
+                }
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                try {
+                    return check(super.read(b, off, len));
+                } catch (IOException e) {
+                    end();
+                    throw e;
+                }
+            }
+        };
     }
 
     static List<SyncToolSpecification> specifications(TankTools tools, JsonMapper mapper) {

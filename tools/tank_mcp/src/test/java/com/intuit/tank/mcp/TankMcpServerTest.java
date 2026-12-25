@@ -30,7 +30,7 @@ public class TankMcpServerTest {
     @Test
     public void everyToolIsRegisteredWithASchemaAndHints() {
         List<SyncToolSpecification> specs = TankMcpServer.specifications(tools("http://localhost:1"), mapper);
-        assertEquals(23, specs.size());
+        assertEquals(26, specs.size());
         for (SyncToolSpecification spec : specs) {
             McpSchema.Tool tool = spec.tool();
             assertEquals("object", tool.inputSchema().get("type"), tool.name());
@@ -49,7 +49,7 @@ public class TankMcpServerTest {
             TankTools tools = new TankTools(new TankApi("http://localhost:1", "tok", mapper), new SnapshotStore(home, mapper),
                     home, mapper, replays);
             List<String> names = tools.tools().stream().map(TankTools.ToolDef::name).toList();
-            assertEquals(29, names.size());
+            assertEquals(32, names.size());
             assertTrue(names.containsAll(List.of("replay", "get_replay", "get_replay_step", "list_replays",
                     "get_replay_files", "cancel_replay")));
         } finally {
@@ -72,5 +72,18 @@ public class TankMcpServerTest {
             CallToolResult error = get.callHandler().apply(null, new McpSchema.CallToolRequest("get_filter", Map.of(), null));
             assertTrue(error.isError());
         }
+    }
+
+    @Test
+    public void endOfInputIsSignalledOnce() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger ends = new java.util.concurrent.atomic.AtomicInteger();
+        java.io.InputStream in = TankMcpServer.signalingEndOfInput(
+                new java.io.ByteArrayInputStream("ab".getBytes(java.nio.charset.StandardCharsets.UTF_8)), ends::incrementAndGet);
+        assertEquals('a', in.read());
+        assertEquals(1, in.read(new byte[4], 0, 4));
+        assertEquals(0, ends.get(), "not ended while there is input");
+        assertEquals(-1, in.read());
+        assertEquals(-1, in.read(new byte[4], 0, 4));
+        assertEquals(1, ends.get());
     }
 }

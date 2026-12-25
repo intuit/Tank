@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -74,7 +76,7 @@ public class ReplayManager {
             if (timeoutSeconds < 1) {
                 throw new IllegalArgumentException("timeout_seconds must be 1 or more");
             }
-            variables = variables == null ? Map.of() : Map.copyOf(variables);
+            variables = variables == null ? Map.of() : Collections.unmodifiableMap(new TreeMap<>(variables));
         }
 
         String source() {
