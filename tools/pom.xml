@@ -17,6 +17,7 @@
     <module>script_filter</module>
     <module>script_engine</module>
     <module>agent_debugger</module>
+    <module>tank_mcp</module>
   </modules>
 
   <dependencyManagement>

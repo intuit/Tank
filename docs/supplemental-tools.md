@@ -1,13 +1,14 @@
 # Supplemental Tools
 
-Tank ships four tools that run on your own machine, alongside the controller:
+Tank ships five tools that run on your own machine, alongside the controller:
 
 | Tool | File | What it does |
 |---|---|---|
-| [Agent Visual Debugger](#agent-visual-debugger) | `Tank-Debugger-all.jar` | Steps through a script request by request. With `--headless`, replays a project from the command line |
+| [Agent Visual Debugger](#agent-visual-debugger) | `Tank-Debugger-all.jar` | Steps through a script request by request. With `--headless`, replays a project, a saved script or a script file from the command line |
 | [Script Filter Editor](#script-filter-editor) | `Tank-Script-Runner-all.jar` | Writes and tests external (JavaScript) filters against a Tank XML script |
 | [Tank Proxy](#tank-proxy-recorder) | `Tank-Proxy-pkg.zip` | Records a browser session as a Tank XML script to upload |
 | [API Test Harness](#api-test-harness) | `apiharness-1.0-all.jar` | The agent's harness, for running a harness XML file locally from the command line |
+| [Tank MCP Server](#tank-mcp-server) | `Tank-MCP-all.jar` | Gives an AI assistant tools to read, filter and fix Tank scripts |
 
 All of them need Java 21 or later. Each one is built with the controller that serves it, so download them from the controller you use.
 
@@ -28,6 +29,7 @@ Scripts and CI jobs can download each tool from the [REST API](api/index.md) wit
 | Script Filter Editor | `GET /v2/tools/script-runner` | `Tank-Script-Runner-all.jar` |
 | Tank Proxy | `GET /v2/tools/proxy` | `Tank-Proxy-pkg.zip` |
 | API Test Harness | `GET /v2/tools/api-harness` | `apiharness-1.0-all.jar` |
+| Tank MCP Server | `GET /v2/tools/mcp` | `Tank-MCP-all.jar` |
 
 ```bash
 curl -fsS -H "Authorization: Bearer $TANK_TOKEN" -o Tank-Debugger-all.jar <tank_url>/v2/tools/debugger
@@ -82,14 +84,28 @@ With `--headless`, the same jar replays a Tank project from the command line, wi
 java -jar Tank-Debugger-all.jar --headless -h=<controller_base_url> -p=<projectId> -t=<token>
 ```
 
+While you are still building a script, you can replay it without making a project. Use `--script-id` for a saved script, or `--script-file` for a harness XML file, which is what `GET /v2/scripts/harness/download/{scriptId}` returns. A script on its own has no project variables, so set the ones it needs with `--var`:
+
+```bash
+java -jar Tank-Debugger-all.jar --headless -h=<controller_base_url> -t=<token> \
+    --script-id=<scriptId> --var host=https://qa.example.com --stop-at-step=20 --allow-unfiltered
+```
+
 | Option | Meaning |
 |---|---|
 | `--headless` | Run from the command line. Without it, the visual debugger opens |
 | `-h`, `--host` | Tank controller URL, for example `https://tank.example.com` (required; include the context path, such as `/tank`, if the war isn't deployed as `ROOT.war`) |
-| `-p`, `--project` | Id of the Tank project whose script to run (required) |
-| `-t`, `--token` | Tank API token (required) |
+| `-p`, `--project` | Id of the Tank project whose script to run, with the project's variables |
+| `--script-id` | Id of a saved script to run without a project |
+| `--script-file` | A harness XML file to run. The controller still provides the agent headers |
+| `-t`, `--token` | Tank API token. Defaults to the `TANK_TOKEN` environment variable, which keeps the token out of the process list (one of the two is required) |
+| `--var name=value` | A variable to add, or to set over the project's. Repeat it for more |
+| `--stop-at-step` | Run steps 1 to n only. The rest are neither run nor reported |
+| `--allow-unfiltered` | Run a script that fails the hostname replacement check, with a warning, instead of exiting with code 1 |
 | `--help` | Usage and exit codes |
 | `--version` | Build version and git commit |
+
+Give exactly one of `-p`, `--script-id` and `--script-file`.
 
 The exit code reports whether the run finished. It does not validate the result: read `output.log` for that.
 
@@ -98,13 +114,13 @@ The exit code reports whether the run finished. It does not validate the result:
 | 0 | The run finished |
 | 1 | The script failed the hostname replacement check (not filtered for production) |
 | 2 | Invalid command line arguments |
-| 3 | Could not get the project or its script from Tank |
+| 3 | Could not get the project or script from Tank, or read the script file |
 | 4 | The run could not be started or did not finish |
 
 Output files, written to the current working directory:
 
 - `output.log`: the result summary, one `key,value` per line. The line `authid,<value>` is the authid. Other lines: `project`, `project_id`, `username`, `srsversion`, `total_steps`, `total_executed`, `execution_percentage`, `taxhub_flow`, `filing_status`, `timestamp`. Failed steps also log the full request, response and variables.
-- `validation-report.json`: every step with its pass or fail result and validation errors.
+- `validation-report.json`: every step with its pass or fail result, request, response, changed variables and validation errors. The `summary` also says what was replayed (`source`: `project`, `script` or `file`, and `scriptId`) and `stopAtStep`.
 - `debugger.log`: general debug log.
 
 The machine must reach the Tank controller over HTTP(S), and the hosts the replayed script calls.
@@ -194,6 +210,64 @@ java -jar apiharness-1.0-all.jar -tp=<test plan file> [options]
 | `-t` | Trace: print each request |
 
 The harness's other options (`-http`, `-token`, `-jobId` and so on) are how a controller starts an agent, and are not needed for a local run.
+
+## Tank MCP Server
+`Tank-MCP-all.jar` is a [Model Context Protocol](https://modelcontextprotocol.io) server. It lets an AI assistant, such as Claude Code, work with Tank scripts and filters through the REST API. The assistant can read a script, search and replace in its steps, preview and apply filters, edit steps, and import a HAR recording. The server runs on your machine over stdio and acts with your API token, so it can do only what your user can do.
+
+Configure it with environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `TANK_URL` | Tank controller URL, with its context path if it has one (required) |
+| `TANK_TOKEN` | Your API token (required) |
+| `TANK_MCP_HOME` | Where snapshots, downloads and replay runs are kept (default `~/.tank-mcp`) |
+| `TANK_DEBUGGER_JAR` | The `Tank-Debugger-all.jar` that replays run. By default the server downloads it from the controller once per session, so it matches that controller |
+
+To add it to Claude Code:
+
+```bash
+claude mcp add tank --env TANK_URL=https://tank.example.com --env TANK_TOKEN="$TANK_TOKEN" \
+    -- java -jar /path/to/Tank-MCP-all.jar
+```
+
+Or add it to a project's `.mcp.json`. Claude Code expands `${TANK_TOKEN}` from your environment, so the token stays out of the file:
+
+```json
+{
+  "mcpServers": {
+    "tank": {
+      "command": "java",
+      "args": ["-jar", "/path/to/Tank-MCP-all.jar"],
+      "env": { "TANK_URL": "https://tank.example.com", "TANK_TOKEN": "${TANK_TOKEN}" }
+    }
+  }
+}
+```
+
+If the `java` on your `PATH` is older than 21, set `command` to the full path of a Java 21+ `bin/java`.
+
+| Tools | What they do |
+|---|---|
+| `list_projects`, `get_project`, `list_scripts` | Find projects and scripts |
+| `get_script_steps`, `get_step_response` | Read a script, one line per step or in full, and a step's recorded response |
+| `search_steps`, `replace_in_steps`, `validate_script` | Search, replace (preview, or save) and check a script |
+| `edit_script_steps` | Set fields on steps, delete steps and insert steps, then save |
+| `list_filters`, `get_filter`, `list_filter_groups`, `get_filter_group` | Read filters and filter groups |
+| `create_filter`, `update_filter`, `create_filter_group`, `update_filter_group` | Write filters and filter groups |
+| `preview_filters`, `apply_filters_to_script` | Show what filters would change, or apply them to a saved script |
+| `import_recording`, `copy_script`, `download_script` | Import a HAR or proxy recording, copy a script, save a script as Tank XML or harness XML |
+| `restore_script_snapshot` | Undo a change |
+| `prepare_har` | Clean a browser HAR on your machine before importing it: remove third-party services, static assets and recorded cookies, and replace passwords, secrets and API keys with `#{variables}`. Tank's import keeps every header, cookie and body it is given, so this keeps the recording user's secrets out of Tank. The original file is not changed |
+| `analyze_script`, `suggest_filters`, `apply_correlation` | Find what a script or HAR needs before a load test (hosts to parameterize, third-party services, static assets, browser headers, recorded credentials, values to correlate), draft filters for it, and turn a value a response hands out into a variable everywhere later requests send it |
+| `replay`, `get_replay`, `get_replay_step`, `list_replays`, `get_replay_files`, `cancel_replay` | Replay a project, saved script or harness XML file with the [headless debugger](#headless-mode), and read the verdict, each failed step's cause, and any step's full request and response |
+
+Changes to a script are made in place. Before every change, the server saves the script as it was to `TANK_MCP_HOME/snapshots/<scriptId>/`, and returns that file's path with a diff of the change. `restore_script_snapshot` puts a snapshot back. Edits that pass the `modified` value they read are refused if someone else saved the script since. The server never returns your token, and it logs only to stderr.
+
+A replay runs the headless debugger in its own process, in its own directory under `TANK_MCP_HOME/runs/`, and sends real requests to the hosts in the script. The token is passed to it in the environment, not on its command line. Up to 8 replays run at once; the rest wait. Each result has a verdict: PASS, PASS WITH WARNINGS (a clean run whose debugger log has warnings), FAIL (a failed step, or an unfiltered script) or ERROR (the debugger could not run). Each failed step names the script it ran from, with the step's uuid and its position in that script, so the step can be found and fixed even in a project with several scripts.
+
+`analyze_script` reads the recorded responses from Tank, so it takes a while on a large script; `max_responses` limits how many it reads. JSON lookups it suggests use the agent's syntax: a slash path such as `/data/items[1]/id`, with arrays counted from 1. Correlations it finds in HTML pages or redirects have no lookup the agent can run, and are left to you.
+
+The repository's `.claude` folder has Claude Code instructions that use these tools: the `validate-project` skill replays projects and reports the results, the `tank-record` skill guides the capture of a browser recording (a DevTools HAR export, or a Playwright codegen recording that can be re-run) and cleans and imports it, the `tank-filter` skill takes a recording through analysis, filters and correlation with your approval at each step, and the `tank-debug` skill replays a script, diagnoses each failure, fixes the script and replays again, for up to five rounds. Two subagents keep large outputs out of the conversation: `tank-correlation-analyst` reviews a script's correlations, and `tank-failure-triage` diagnoses a failed replay.
 
 ## Jenkins plugin (not built)
 `tools/jenkins_plugin` holds the source of an old Jenkins plugin that started a Tank Proxy before a build and stopped it afterwards. It is not part of any build (its module is commented out in `tools/pom.xml`) and is not shipped. To run Tank from Jenkins, download the tools with an [API token](#with-an-api-token) and use the debugger's [headless mode](#headless-mode) or the [REST API](api/index.md).

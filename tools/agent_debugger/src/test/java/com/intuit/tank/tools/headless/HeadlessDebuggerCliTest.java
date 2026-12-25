@@ -85,7 +85,14 @@ public class HeadlessDebuggerCliTest {
     @Test
     public void missingArgumentsExitWithInvalidArguments() {
         assertEquals(HeadlessDebuggerCli.EXIT_INVALID_ARGUMENTS, run("-h=http://localhost:8080/tank"));
-        assertTrue(err.toString().contains("Missing required options"));
+        assertTrue(err.toString().contains("Missing required"), err.toString());
+    }
+
+    @Test
+    public void missingTokenExitsWithInvalidArguments() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("TANK_TOKEN") == null, "TANK_TOKEN is set here");
+        assertEquals(HeadlessDebuggerCli.EXIT_INVALID_ARGUMENTS, run("-h=http://x", "-p=1"));
+        assertTrue(err.toString().contains("or set TANK_TOKEN"), err.toString());
     }
 
     @Test
@@ -170,6 +177,112 @@ public class HeadlessDebuggerCliTest {
             // there is nothing to run, which is not a failure to run
             assertEquals(HeadlessDebuggerCli.EXIT_OK,
                     HeadlessDebuggerCli.run(new String[] { "-h=" + url(tank), "-p=1", "-t=tok" }));
+        } finally {
+            System.setProperty("user.dir", userDir);
+            tank.stop(0);
+        }
+    }
+
+    @Test
+    public void helpListsTheSourcesAndRunOptions() {
+        assertEquals(0, run("--help"));
+        String usage = out.toString();
+        assertTrue(usage.contains("--script-id"));
+        assertTrue(usage.contains("--script-file"));
+        assertTrue(usage.contains("--var"));
+        assertTrue(usage.contains("--stop-at-step"));
+        assertTrue(usage.contains("--allow-unfiltered"));
+    }
+
+    @Test
+    public void projectAndScriptTogetherAreInvalid() {
+        assertEquals(HeadlessDebuggerCli.EXIT_INVALID_ARGUMENTS,
+                run("-h=http://x", "-p=1", "--script-id=2", "-t=tok"));
+        assertTrue(err.toString().contains("mutually exclusive"));
+    }
+
+    @Test
+    public void stopAtStepBelowOneIsInvalid() {
+        assertEquals(HeadlessDebuggerCli.EXIT_INVALID_ARGUMENTS,
+                run("-h=http://x", "-p=1", "-t=tok", "--stop-at-step=0"));
+        assertTrue(err.toString().contains("--stop-at-step must be 1 or more"));
+    }
+
+    @Test
+    public void unreadableScriptFileExitsWithTankApiError() {
+        assertEquals(HeadlessDebuggerCli.EXIT_TANK_API_ERROR,
+                run("-h=http://x", "-t=tok", "--script-file=" + reportDir.resolve("missing.xml")));
+    }
+
+    @Test
+    public void savedScriptRunsWithoutAProjectAndWithCommandLineVariables() throws Exception {
+        HttpServer tank = tank(Map.of("/app/start", "started"));
+        String userDir = System.getProperty("user.dir");
+        System.setProperty("user.dir", reportDir.toString());
+        try {
+            int port = tank.getAddress().getPort();
+            // the path only resolves when --var sets the variable
+            responses.put("/v2/scripts/harness/download/7", HeadlessDebuggerSetupTest.script("s", null,
+                    List.of(HeadlessDebuggerSetupTest.target(port, "#{host}/start", "/app/#{page}"))));
+
+            assertEquals(HeadlessDebuggerCli.EXIT_OK, HeadlessDebuggerCli.run(new String[] {
+                    "-h=" + url(tank), "--script-id=7", "-t=tok", "--var", "page=start" }));
+
+            String report = Files.readString(reportDir.resolve("validation-report.json"));
+            assertTrue(report.contains("\"successCount\" : 1"), report);
+            assertTrue(report.contains("\"source\" : \"script\""), report);
+            assertTrue(report.contains("\"scriptId\" : 7"), report);
+        } finally {
+            System.setProperty("user.dir", userDir);
+            tank.stop(0);
+        }
+    }
+
+    @Test
+    public void scriptFileRunsWithoutDownloadingAScript() throws Exception {
+        HttpServer tank = tank(Map.of("/app/start", "started"));
+        String userDir = System.getProperty("user.dir");
+        System.setProperty("user.dir", reportDir.toString());
+        try {
+            int port = tank.getAddress().getPort();
+            Path file = reportDir.resolve("script_H.xml");
+            Files.writeString(file, HeadlessDebuggerSetupTest.script("f", null,
+                    List.of(HeadlessDebuggerSetupTest.target(port, "#{host}/start", "/app/start"))));
+
+            assertEquals(HeadlessDebuggerCli.EXIT_OK, HeadlessDebuggerCli.run(new String[] {
+                    "-h=" + url(tank), "--script-file=" + file, "-t=tok" }));
+
+            String report = Files.readString(reportDir.resolve("validation-report.json"));
+            assertTrue(report.contains("\"successCount\" : 1"), report);
+            assertTrue(report.contains("\"source\" : \"file\""), report);
+        } finally {
+            System.setProperty("user.dir", userDir);
+            tank.stop(0);
+        }
+    }
+
+    @Test
+    public void allowUnfilteredRunsAnUnfilteredScriptAndStopAtStepEndsItEarly() throws Exception {
+        HttpServer tank = tank(Map.of("/app/0", "zero", "/app/1", "one"));
+        String userDir = System.getProperty("user.dir");
+        System.setProperty("user.dir", reportDir.toString());
+        try {
+            int port = tank.getAddress().getPort();
+            List<TestStep> steps = new ArrayList<>();
+            for (int i = 0; i < 200; i++) {
+                // no #{...} in the labels, so the hostname check fails
+                steps.add(HeadlessDebuggerSetupTest.target(port, "http://localhost/" + i, "/app/" + i));
+            }
+            serve(HeadlessDebuggerSetupTest.script("p", null, steps));
+
+            assertEquals(HeadlessDebuggerCli.EXIT_OK, HeadlessDebuggerCli.run(new String[] {
+                    "-h=" + url(tank), "-p=1", "-t=tok", "--allow-unfiltered", "--stop-at-step=2" }));
+
+            String report = Files.readString(reportDir.resolve("validation-report.json"));
+            assertTrue(report.contains("\"successCount\" : 2"), report);
+            assertTrue(report.contains("\"failureCount\" : 0"), report);
+            assertTrue(report.contains("\"totalSteps\" : 2"), report);
+            assertTrue(report.contains("\"stopAtStep\" : 2"), report);
         } finally {
             System.setProperty("user.dir", userDir);
             tank.stop(0);

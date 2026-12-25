@@ -99,6 +99,11 @@ public class AutomationFlowController implements FlowController {
         // push step from debugger into context
         context.setTestStep(debuggerSetup.getStep(context.getTestStep().getStepIndex()));
         TestStep step = context.getTestStep();
+        if (debuggerSetup.isPastStopStep(step.getStepIndex())) {
+            // --stop-at-step: the rest of the script is neither run nor reported
+            debuggerSetup.setNextStep(context);
+            return false;
+        }
         if (!toSkip.contains(context.getTestStep().getStepIndex())) {// move if skiplist does not contain line
             if (!(step instanceof ThinkTimeStep) && !Strings.CS.contains(step.getInfo(), "EFE Logic Step")) { // automation skips think time steps and EFE logic step (custom logic, similar to setting EFE to 100%)
                 return true;

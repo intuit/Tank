@@ -141,7 +141,7 @@ Each validation has:
 
 - **When**: *After the request* (the usual case) or *Before the request*.
 - **Location**: the response **Body**, a **Header** or a **Cookie**.
-- **Lookup**: for the body, a JSON path (such as `$.status`) or an XPath (such as `/cart/id`), depending on the **Response format** (JSON, XML or RAW); for a header or cookie, its name.
+- **Lookup**: for the body, a path whose form depends on the **Response format**. For JSON, a slash-separated path to the field, such as `/status` or `/data/items[1]/id`; array items count from 1, and JSONPath syntax such as `$.status` finds nothing. For XML, an XPath such as `/cart/id`. RAW has no body lookup. For a header or cookie, its name.
 - **Operator**: *Equals*, *Not equals*, *Is empty*, *Is not empty*, *Contains*, *Does not contain*, *Less than*, *Greater than* or *Equals any*.
 - **Value** to compare with, where the operator needs one.
 

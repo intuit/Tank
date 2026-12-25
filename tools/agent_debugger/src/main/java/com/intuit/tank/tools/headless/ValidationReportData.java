@@ -40,6 +40,15 @@ public class ValidationReportData {
     }
     
     /**
+     * Says what was replayed: a project, a saved script or a local file, and where the run was told to stop.
+     */
+    public void setSource(String source, Integer scriptId, Integer stopAtStep) {
+        summary.source = source;
+        summary.scriptId = scriptId;
+        summary.stopAtStep = stopAtStep;
+    }
+
+    /**
      * Records a completed step with all its details.
      */
     public void recordStep(DebugStep debugStep, boolean success, List<ErrorContainer> validationErrors) {
@@ -211,6 +220,9 @@ public class ValidationReportData {
     public static class SummaryData {
         public String workloadName;
         public int projectId;
+        public String source;       // "project", "script" or "file"
+        public Integer scriptId;    // set when a saved script was replayed without a project
+        public Integer stopAtStep;  // the last step the run was told to run, when it was told to stop early
         public String authId;
         public String username;
         public String srsVersion;
