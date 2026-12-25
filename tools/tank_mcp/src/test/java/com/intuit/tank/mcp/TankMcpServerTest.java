@@ -43,6 +43,21 @@ public class TankMcpServerTest {
     }
 
     @Test
+    public void replayToolsAreAddedWithAReplayManager() {
+        ReplayManager replays = new ReplayManager(home.resolve("runs"), spec -> List.of("true"), Map.of(), 1, mapper);
+        try {
+            TankTools tools = new TankTools(new TankApi("http://localhost:1", "tok", mapper), new SnapshotStore(home, mapper),
+                    home, mapper, replays);
+            List<String> names = tools.tools().stream().map(TankTools.ToolDef::name).toList();
+            assertEquals(29, names.size());
+            assertTrue(names.containsAll(List.of("replay", "get_replay", "get_replay_step", "list_replays",
+                    "get_replay_files", "cancel_replay")));
+        } finally {
+            replays.shutdown();
+        }
+    }
+
+    @Test
     public void callsGoThroughTheHandlerAndErrorsAreFlagged() throws Exception {
         try (FakeTank tank = new FakeTank()) {
             tank.on("GET /v2/filters", 200, "{\"filters\":[]}");

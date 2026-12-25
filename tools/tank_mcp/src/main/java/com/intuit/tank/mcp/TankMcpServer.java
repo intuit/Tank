@@ -34,7 +34,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  * <li>TANK_URL: the controller's base URL, with its context path if it has one</li>
  * <li>TANK_TOKEN: a user API token</li>
- * <li>TANK_MCP_HOME: where snapshots and downloads go (default ~/.tank-mcp)</li>
+ * <li>TANK_MCP_HOME: where snapshots, downloads and replays go (default ~/.tank-mcp)</li>
+ * <li>TANK_DEBUGGER_JAR: the Tank-Debugger-all.jar replays run (default: downloaded from the controller)</li>
  * </ul>
  */
 public final class TankMcpServer {
@@ -46,7 +47,8 @@ public final class TankMcpServer {
             Steps are numbered from 1 and identified by uuid. Read a script with get_script_steps (summary first,
             then view=full for the steps you need). Tools that change a script save a snapshot first and return its
             path: tell the user the path, and undo with restore_script_snapshot. Preview with preview_filters or
-            replace_in_steps before saving. Tank variables are written #{name}.""";
+            replace_in_steps before saving. Tank variables are written #{name}. replay sends real requests to the
+            hosts in the script: replay only what the user asked for.""";
 
     private TankMcpServer() {
     }
@@ -67,7 +69,14 @@ public final class TankMcpServer {
             System.exit(2);
             return;
         }
-        TankTools tools = new TankTools(api, new SnapshotStore(home.resolve("snapshots"), mapper), home.resolve("downloads"), mapper);
+        String debuggerJar = System.getenv("TANK_DEBUGGER_JAR");
+        ReplayManager replays = new ReplayManager(home.resolve("runs"),
+                ReplayManager.debuggerLauncher(api.baseUrl(), new ReplayManager.DebuggerJar(
+                        debuggerJar == null || debuggerJar.isBlank() ? null : Path.of(debuggerJar),
+                        home.resolve("tools").resolve("Tank-Debugger-all.jar"), api)),
+                Map.of("TANK_TOKEN", api.token()), 8, mapper);
+        TankTools tools = new TankTools(api, new SnapshotStore(home.resolve("snapshots"), mapper), home.resolve("downloads"),
+                mapper, replays);
 
         McpSyncServer server = McpServer.sync(new StdioServerTransportProvider(McpJsonDefaults.getMapper()))
                 .serverInfo("tank", version())
@@ -79,6 +88,7 @@ public final class TankMcpServer {
 
         CountDownLatch done = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            replays.shutdown();
             server.closeGracefully();
             done.countDown();
         }));

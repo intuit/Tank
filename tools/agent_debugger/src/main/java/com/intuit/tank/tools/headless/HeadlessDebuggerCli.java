@@ -96,8 +96,9 @@ public class HeadlessDebuggerCli implements Callable<Integer> {
     @Spec
     private CommandSpec spec;
 
-    @Option(names = { "-t", "--token" }, required = true, paramLabel = "<token>",
-            description = "Tank API token used to connect to the controller.")
+    @Option(names = { "-t", "--token" }, paramLabel = "<token>", defaultValue = "${env:TANK_TOKEN}",
+            description = "Tank API token used to connect to the controller. Defaults to the TANK_TOKEN environment "
+                    + "variable, which keeps the token out of the process list.")
     private String token;
 
     @Option(names = "--help", usageHelp = true, description = "Show this help and exit.")
@@ -116,6 +117,9 @@ public class HeadlessDebuggerCli implements Callable<Integer> {
 
     @Override
     public Integer call() throws InterruptedException {
+        if (token == null || token.isBlank()) {
+            throw new ParameterException(spec.commandLine(), "Missing required option: '--token=<token>' (or set TANK_TOKEN)");
+        }
         if (stopAtStep != null && stopAtStep < 1) {
             throw new ParameterException(spec.commandLine(), "--stop-at-step must be 1 or more");
         }

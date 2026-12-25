@@ -98,7 +98,7 @@ java -jar Tank-Debugger-all.jar --headless -h=<controller_base_url> -t=<token> \
 | `-p`, `--project` | Id of the Tank project whose script to run, with the project's variables |
 | `--script-id` | Id of a saved script to run without a project |
 | `--script-file` | A harness XML file to run. The controller still provides the agent headers |
-| `-t`, `--token` | Tank API token (required) |
+| `-t`, `--token` | Tank API token. Defaults to the `TANK_TOKEN` environment variable, which keeps the token out of the process list (one of the two is required) |
 | `--var name=value` | A variable to add, or to set over the project's. Repeat it for more |
 | `--stop-at-step` | Run steps 1 to n only. The rest are neither run nor reported |
 | `--allow-unfiltered` | Run a script that fails the hostname replacement check, with a warning, instead of exiting with code 1 |
@@ -220,7 +220,8 @@ Configure it with environment variables:
 |---|---|
 | `TANK_URL` | Tank controller URL, with its context path if it has one (required) |
 | `TANK_TOKEN` | Your API token (required) |
-| `TANK_MCP_HOME` | Where snapshots and downloads are kept (default `~/.tank-mcp`) |
+| `TANK_MCP_HOME` | Where snapshots, downloads and replay runs are kept (default `~/.tank-mcp`) |
+| `TANK_DEBUGGER_JAR` | The `Tank-Debugger-all.jar` that replays run. By default the server downloads it from the controller once per session, so it matches that controller |
 
 To add it to Claude Code:
 
@@ -256,8 +257,11 @@ If the `java` on your `PATH` is older than 21, set `command` to the full path of
 | `preview_filters`, `apply_filters_to_script` | Show what filters would change, or apply them to a saved script |
 | `import_recording`, `copy_script`, `download_script` | Import a HAR or proxy recording, copy a script, save a script as Tank XML or harness XML |
 | `restore_script_snapshot` | Undo a change |
+| `replay`, `get_replay`, `get_replay_step`, `list_replays`, `get_replay_files`, `cancel_replay` | Replay a project, saved script or harness XML file with the [headless debugger](#headless-mode), and read the verdict, each failed step's cause, and any step's full request and response |
 
 Changes to a script are made in place. Before every change, the server saves the script as it was to `TANK_MCP_HOME/snapshots/<scriptId>/`, and returns that file's path with a diff of the change. `restore_script_snapshot` puts a snapshot back. Edits that pass the `modified` value they read are refused if someone else saved the script since. The server never returns your token, and it logs only to stderr.
+
+A replay runs the headless debugger in its own process, in its own directory under `TANK_MCP_HOME/runs/`, and sends real requests to the hosts in the script. The token is passed to it in the environment, not on its command line. Up to 8 replays run at once; the rest wait. Each result has a verdict: PASS, PASS WITH WARNINGS (a clean run whose debugger log has warnings), FAIL (a failed step, or an unfiltered script) or ERROR (the debugger could not run).
 
 ## Jenkins plugin (not built)
 `tools/jenkins_plugin` holds the source of an old Jenkins plugin that started a Tank Proxy before a build and stopped it afterwards. It is not part of any build (its module is commented out in `tools/pom.xml`) and is not shipped. To run Tank from Jenkins, download the tools with an [API token](#with-an-api-token) and use the debugger's [headless mode](#headless-mode) or the [REST API](api/index.md).

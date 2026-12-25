@@ -53,16 +53,26 @@ public class TankTools {
     private final Path downloads;
     private final JsonMapper mapper;
     private final Map<String, ToolDef> tools = new LinkedHashMap<>();
+    private final ReplayManager replays;
 
     public TankTools(TankApi api, SnapshotStore snapshots, Path downloads, JsonMapper mapper) {
+        this(api, snapshots, downloads, mapper, null);
+    }
+
+    /** @param replays runs the headless debugger; null leaves the replay tools out */
+    public TankTools(TankApi api, SnapshotStore snapshots, Path downloads, JsonMapper mapper, ReplayManager replays) {
         this.api = api;
         this.snapshots = snapshots;
         this.downloads = downloads;
         this.mapper = mapper;
+        this.replays = replays;
         registerDiscovery();
         registerScripts();
         registerStepOperations();
         registerFilters();
+        if (replays != null) {
+            registerReplays();
+        }
     }
 
     public List<ToolDef> tools() {
@@ -101,7 +111,7 @@ public class TankTools {
     // ---------------------------------------------------------------- discovery
 
     private void registerDiscovery() {
-        add("list_projects", "Lists Tank projects, newest first, as {content, totalElements, ...}. query matches text in "
+        add("list_projects", "Lists Tank projects, most recently modified first, as {items, total, page, size}. query matches text in "
                 + "the name, product or comments; filter the results for an exact name yourself.",
                 Schema.object().string("query", "Text the name, product or comments contain", false)
                         .integer("page", "Zero-based page (default 0)", false)
@@ -112,7 +122,7 @@ public class TankTools {
                 Schema.object().integer("project_id", "Project id", true),
                 true, false, args -> api.getJson("/v2/projects/" + requireInt(args, "project_id")));
 
-        add("list_scripts", "Lists Tank scripts one page at a time, as {content, totalElements, ...}. query matches text in "
+        add("list_scripts", "Lists Tank scripts, most recently modified first, as {items, total, page, size}. query matches text in "
                 + "the name, product or comments.",
                 Schema.object().string("query", "Text the name, product or comments contain", false)
                         .integer("page", "Zero-based page (default 0)", false)
@@ -414,6 +424,73 @@ public class TankTools {
                     out.set("diff", Steps.diff(before.path("steps"), after.path("steps"), mapper));
                     return out;
                 });
+    }
+
+    // ---------------------------------------------------------------- replays
+
+    private void registerReplays() {
+        add("replay", "Replays a script with the headless debugger on this machine, one virtual user, think times "
+                + "skipped, and reports the result: verdict (PASS, PASS WITH WARNINGS, FAIL, ERROR), the summary counts, "
+                + "and each failed step (n, url, httpCode, validation errors, variables it changed). It sends REAL "
+                + "requests to the hosts in the script. Give exactly one of project_id (the project's script and "
+                + "variables), script_id (a saved script; give the variables it needs) or script_file (harness XML "
+                + "from download_script). With wait=false it returns a run_id at once; read it with get_replay. Up to 8 "
+                + "replays run at once; the rest queue.",
+                Schema.object().integer("project_id", "Replay this project", false)
+                        .integer("script_id", "Replay this saved script, without a project", false)
+                        .string("script_file", "Replay this harness XML file", false)
+                        .obj("variables", "{name: value} variables to add or set over the project's", false)
+                        .integer("stop_at_step", "Run steps 1 to n only", false)
+                        .bool("allow_unfiltered", "Replay even if the script fails the hostname replacement check")
+                        .integer("timeout_seconds", "Stop the run after this long (default 900)", false)
+                        .bool("wait", "Wait for the run to finish (default true)"),
+                false, false, args -> {
+                    Map<String, String> variables = new LinkedHashMap<>();
+                    JsonNode vars = args.get("variables");
+                    if (vars != null && vars.isObject()) {
+                        vars.properties().forEach(e -> variables.put(e.getKey(), e.getValue().asString()));
+                    }
+                    ReplayManager.ReplaySpec spec = new ReplayManager.ReplaySpec(
+                            args.hasNonNull("project_id") ? requireInt(args, "project_id") : null,
+                            args.hasNonNull("script_id") ? requireInt(args, "script_id") : null,
+                            optText(args, "script_file") == null ? null : Path.of(optText(args, "script_file")),
+                            variables,
+                            args.hasNonNull("stop_at_step") ? requireInt(args, "stop_at_step") : null,
+                            args.path("allow_unfiltered").asBoolean(false),
+                            optInt(args, "timeout_seconds", 900));
+                    String id = replays.start(spec);
+                    boolean wait = args.path("wait").asBoolean(true);
+                    return replays.status(id, wait ? spec.timeoutSeconds() + 30 : 0, 20);
+                });
+
+        add("get_replay", "Reports a replay's state, and once it has finished, its verdict, summary and failed steps. "
+                + "wait_seconds waits for it to finish first.",
+                Schema.object().string("run_id", "The run_id replay returned", true)
+                        .integer("wait_seconds", "Wait up to this long for the run to finish (default 0)", false)
+                        .integer("max_failed_steps", "Report at most this many failed steps (default 20)", false),
+                true, false, args -> replays.status(requireText(args, "run_id"), optInt(args, "wait_seconds", 0),
+                        optInt(args, "max_failed_steps", 20)));
+
+        add("get_replay_step", "Returns everything a replay recorded for one step: the request and response with "
+                + "headers and bodies, the variables it changed, and validation errors. Use it to diagnose a failed step.",
+                Schema.object().string("run_id", "The run", true)
+                        .integer("step", "Step number n, as get_replay reports it", true)
+                        .integer("max_chars", "Truncate each body to this many characters (default 4000)", false),
+                true, false, args -> replays.step(requireText(args, "run_id"), requireInt(args, "step"),
+                        optInt(args, "max_chars", 4000)));
+
+        add("list_replays", "Lists recent replays, newest first, with their state and counts.",
+                Schema.object().integer("limit", "How many (default 20)", false),
+                true, false, args -> replays.list(optInt(args, "limit", 20)));
+
+        add("get_replay_files", "Returns the paths of a replay's files (output.log, validation-report.json, "
+                + "debugger.log, console.log), for the user to open.",
+                Schema.object().string("run_id", "The run", true),
+                true, false, args -> replays.artifacts(requireText(args, "run_id")));
+
+        add("cancel_replay", "Stops a queued or running replay.",
+                Schema.object().string("run_id", "The run", true),
+                false, false, args -> mapper.getNodeFactory().booleanNode(replays.cancel(requireText(args, "run_id"))));
     }
 
     // ---------------------------------------------------------------- helpers

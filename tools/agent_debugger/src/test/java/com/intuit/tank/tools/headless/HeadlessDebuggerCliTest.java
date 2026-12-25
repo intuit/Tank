@@ -89,6 +89,13 @@ public class HeadlessDebuggerCliTest {
     }
 
     @Test
+    public void missingTokenExitsWithInvalidArguments() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("TANK_TOKEN") == null, "TANK_TOKEN is set here");
+        assertEquals(HeadlessDebuggerCli.EXIT_INVALID_ARGUMENTS, run("-h=http://x", "-p=1"));
+        assertTrue(err.toString().contains("or set TANK_TOKEN"), err.toString());
+    }
+
+    @Test
     public void unreachableTankExitsWithTankApiError() {
         assertEquals(HeadlessDebuggerCli.EXIT_TANK_API_ERROR, run("-h=http://localhost:1/tank", "-p=1", "-t=tok"));
     }

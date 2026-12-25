@@ -78,6 +78,33 @@ public class TankApi {
         return parse(send(withJson(request(path), "PUT", body)));
     }
 
+    /** Saves a binary download, such as a tool jar, to file (through a temp file, so a failed download leaves nothing) */
+    public void download(String path, Path file) throws IOException {
+        HttpRequest request = request(path).GET().build();
+        Files.createDirectories(file.toAbsolutePath().getParent());
+        Path temp = Files.createTempFile(file.toAbsolutePath().getParent(), "download", ".tmp");
+        try {
+            HttpResponse<Path> response = client.send(request, HttpResponse.BodyHandlers.ofFile(temp));
+            if (response.statusCode() >= 300) {
+                String body = TankApi.abbreviate(Files.readString(temp), 500);
+                throw new TankApiException(response.statusCode(), "GET " + path + " returned " + response.statusCode()
+                        + (response.statusCode() == 404 ? " (this Tank was built without -P release, so it has no tools)" : ": " + scrub(body)));
+            }
+            Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TankApiException(0, "Interrupted");
+        } catch (java.net.ConnectException e) {
+            throw new TankApiException(0, "GET " + path + " failed: ConnectException");
+        } finally {
+            Files.deleteIfExists(temp);
+        }
+    }
+
+    String token() {
+        return token;
+    }
+
     /** POSTs one file as the multipart field "file" */
     public JsonNode postFile(String path, Path file) throws IOException {
         String boundary = "----tank-mcp-" + UUID.randomUUID();

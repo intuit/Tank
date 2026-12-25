@@ -260,7 +260,7 @@ public class TankToolsTest {
 
     @Test
     public void listProjectsSendsPagingAndQuery() {
-        tank.on("GET /v2/projects", 200, "{\"content\":[]}");
+        tank.on("GET /v2/projects", 200, "{\"items\":[],\"total\":0,\"page\":0,\"size\":50}");
         ok("list_projects", "{'query':'UC1 PROD'}");
         assertEquals("page=0&size=50&q=UC1+PROD", tank.requests("GET", "/v2/projects").get(0).query());
     }
