@@ -15,6 +15,10 @@ package com.intuit.tank.tools.headless;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.Callable;
 
@@ -22,15 +26,20 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import picocli.CommandLine;
+import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.IVersionProvider;
+import picocli.CommandLine.Model.CommandSpec;
 import picocli.CommandLine.Option;
+import picocli.CommandLine.ParameterException;
+import picocli.CommandLine.Spec;
 
 /**
  * Command line entry point. The exit codes are a stable contract for callers such as Jenkins.
  */
 @Command(name = "java -jar Tank-Debugger-all.jar --headless",
-        description = "Replays a Tank project and writes the authid and step results to output.log.",
+        description = { "Replays a Tank project, a saved script or a harness XML file, and writes the step results to "
+                + "output.log and validation-report.json in the current directory." },
         versionProvider = HeadlessDebuggerCli.BuildVersion.class,
         sortOptions = false,
         exitCodeListHeading = "%nExit codes:%n",
@@ -38,7 +47,7 @@ import picocli.CommandLine.Option;
                 "0:The run finished. Check output.log for the result",
                 "1:The script failed the hostname replacement check (not filtered for production)",
                 "2:Invalid command line arguments",
-                "3:Could not get the project or its script from Tank",
+                "3:Could not get the project or script from Tank, or read the script file",
                 "4:The run could not be started or did not finish" })
 public class HeadlessDebuggerCli implements Callable<Integer> {
 
@@ -54,9 +63,38 @@ public class HeadlessDebuggerCli implements Callable<Integer> {
             description = "The url of the Tank controller to get the project from.")
     private String url;
 
-    @Option(names = { "-p", "--project" }, required = true, paramLabel = "<projectId>",
-            description = "The id of the Tank project whose script to run.")
-    private int projectId;
+    @ArgGroup(exclusive = true, multiplicity = "1")
+    private Source source;
+
+    /** What to replay: exactly one of these */
+    static class Source {
+        @Option(names = { "-p", "--project" }, required = true, paramLabel = "<projectId>",
+                description = "The id of the Tank project whose script to run, with the project's variables.")
+        Integer projectId;
+
+        @Option(names = "--script-id", required = true, paramLabel = "<scriptId>",
+                description = "The id of a saved Tank script to run without a project. Set its variables with --var.")
+        Integer scriptId;
+
+        @Option(names = "--script-file", required = true, paramLabel = "<file>",
+                description = "A harness XML file to run, as GET /v2/scripts/harness/download/{id} returns it.")
+        Path scriptFile;
+    }
+
+    @Option(names = "--var", paramLabel = "<name=value>", mapFallbackValue = "",
+            description = "A variable to add, or to set over the project's. Repeat it for more.")
+    private Map<String, String> variables = new LinkedHashMap<>();
+
+    @Option(names = "--stop-at-step", paramLabel = "<n>",
+            description = "Run steps 1 to n only. The rest are neither run nor reported.")
+    private Integer stopAtStep;
+
+    @Option(names = "--allow-unfiltered",
+            description = "Run a script that fails the hostname replacement check, with a warning, instead of exiting with 1.")
+    private boolean allowUnfiltered;
+
+    @Spec
+    private CommandSpec spec;
 
     @Option(names = { "-t", "--token" }, required = true, paramLabel = "<token>",
             description = "Tank API token used to connect to the controller.")
@@ -78,9 +116,17 @@ public class HeadlessDebuggerCli implements Callable<Integer> {
 
     @Override
     public Integer call() throws InterruptedException {
+        if (stopAtStep != null && stopAtStep < 1) {
+            throw new ParameterException(spec.commandLine(), "--stop-at-step must be 1 or more");
+        }
+        if (source.scriptFile != null && !Files.isReadable(source.scriptFile)) {
+            LOG.error("Cannot read the script file " + source.scriptFile);
+            return EXIT_TANK_API_ERROR;
+        }
         LOG.info("Headless Agent Debugger - STARTING EXECUTION");
 
-        HeadlessDebuggerSetup runner = new HeadlessDebuggerSetup(url, projectId, token);
+        HeadlessDebuggerSetup runner = new HeadlessDebuggerSetup(new HeadlessRunOptions(url, token, source.projectId,
+                source.scriptId, source.scriptFile, variables, stopAtStep, allowUnfiltered));
         if (runner.isHostnameCheckFailed()) {
             runner.deleteWorkingDir();
             return EXIT_HOSTNAME_CHECK_FAILED;

@@ -4,7 +4,7 @@ Tank ships four tools that run on your own machine, alongside the controller:
 
 | Tool | File | What it does |
 |---|---|---|
-| [Agent Visual Debugger](#agent-visual-debugger) | `Tank-Debugger-all.jar` | Steps through a script request by request. With `--headless`, replays a project from the command line |
+| [Agent Visual Debugger](#agent-visual-debugger) | `Tank-Debugger-all.jar` | Steps through a script request by request. With `--headless`, replays a project, a saved script or a script file from the command line |
 | [Script Filter Editor](#script-filter-editor) | `Tank-Script-Runner-all.jar` | Writes and tests external (JavaScript) filters against a Tank XML script |
 | [Tank Proxy](#tank-proxy-recorder) | `Tank-Proxy-pkg.zip` | Records a browser session as a Tank XML script to upload |
 | [API Test Harness](#api-test-harness) | `apiharness-1.0-all.jar` | The agent's harness, for running a harness XML file locally from the command line |
@@ -82,14 +82,28 @@ With `--headless`, the same jar replays a Tank project from the command line, wi
 java -jar Tank-Debugger-all.jar --headless -h=<controller_base_url> -p=<projectId> -t=<token>
 ```
 
+While you are still building a script, you can replay it without making a project. Use `--script-id` for a saved script, or `--script-file` for a harness XML file, which is what `GET /v2/scripts/harness/download/{scriptId}` returns. A script on its own has no project variables, so set the ones it needs with `--var`:
+
+```bash
+java -jar Tank-Debugger-all.jar --headless -h=<controller_base_url> -t=<token> \
+    --script-id=<scriptId> --var host=https://qa.example.com --stop-at-step=20 --allow-unfiltered
+```
+
 | Option | Meaning |
 |---|---|
 | `--headless` | Run from the command line. Without it, the visual debugger opens |
 | `-h`, `--host` | Tank controller URL, for example `https://tank.example.com` (required; include the context path, such as `/tank`, if the war isn't deployed as `ROOT.war`) |
-| `-p`, `--project` | Id of the Tank project whose script to run (required) |
+| `-p`, `--project` | Id of the Tank project whose script to run, with the project's variables |
+| `--script-id` | Id of a saved script to run without a project |
+| `--script-file` | A harness XML file to run. The controller still provides the agent headers |
 | `-t`, `--token` | Tank API token (required) |
+| `--var name=value` | A variable to add, or to set over the project's. Repeat it for more |
+| `--stop-at-step` | Run steps 1 to n only. The rest are neither run nor reported |
+| `--allow-unfiltered` | Run a script that fails the hostname replacement check, with a warning, instead of exiting with code 1 |
 | `--help` | Usage and exit codes |
 | `--version` | Build version and git commit |
+
+Give exactly one of `-p`, `--script-id` and `--script-file`.
 
 The exit code reports whether the run finished. It does not validate the result: read `output.log` for that.
 
@@ -98,13 +112,13 @@ The exit code reports whether the run finished. It does not validate the result:
 | 0 | The run finished |
 | 1 | The script failed the hostname replacement check (not filtered for production) |
 | 2 | Invalid command line arguments |
-| 3 | Could not get the project or its script from Tank |
+| 3 | Could not get the project or script from Tank, or read the script file |
 | 4 | The run could not be started or did not finish |
 
 Output files, written to the current working directory:
 
 - `output.log`: the result summary, one `key,value` per line. The line `authid,<value>` is the authid. Other lines: `project`, `project_id`, `username`, `srsversion`, `total_steps`, `total_executed`, `execution_percentage`, `taxhub_flow`, `filing_status`, `timestamp`. Failed steps also log the full request, response and variables.
-- `validation-report.json`: every step with its pass or fail result and validation errors.
+- `validation-report.json`: every step with its pass or fail result, request, response, changed variables and validation errors. The `summary` also says what was replayed (`source`: `project`, `script` or `file`, and `scriptId`) and `stopAtStep`.
 - `debugger.log`: general debug log.
 
 The machine must reach the Tank controller over HTTP(S), and the hosts the replayed script calls.

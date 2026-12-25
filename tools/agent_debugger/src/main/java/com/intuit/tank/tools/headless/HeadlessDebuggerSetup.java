@@ -17,6 +17,7 @@ import com.intuit.tank.harness.functions.JexlIOFunctions;
 import com.intuit.tank.harness.functions.JexlStringFunctions;
 import com.intuit.tank.logging.LoggingProfile;
 import com.intuit.tank.clients.ProjectClient;
+import com.intuit.tank.clients.ScriptClient;
 import com.intuit.tank.projects.models.KeyPair;
 import com.intuit.tank.projects.models.ProjectTO;
 import com.intuit.tank.runner.TestStepContext;
@@ -38,6 +39,8 @@ import jakarta.xml.bind.JAXBException;
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.*;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -66,6 +69,11 @@ public class HeadlessDebuggerSetup implements Serializable {
     private ProjectClient projectClient;
     private int executedStepCounter;
     private int projectId;
+    private Integer scriptId;
+    private String sourceType = "project";
+    private final Map<String, String> variableOverrides = new LinkedHashMap<>();
+    private Integer stopAtStep;
+    private boolean allowUnfiltered;
     private String username;
     private String authId;
     private String srsVersion;
@@ -76,22 +84,60 @@ public class HeadlessDebuggerSetup implements Serializable {
     private ValidationReportData reportData;
 
     public HeadlessDebuggerSetup(String serviceUrl, Integer projectId, String token) {
-        serviceUrl = StringUtils.stripEnd(serviceUrl, "/");
-        try {
-            workingDir = PanelBuilder.createWorkingDir(serviceUrl, token);
-            variablesOutput = new VariablesOutput(this);
-            this.projectClient = new ProjectClient(serviceUrl, token);
-            this.projectId = projectId;
+        this(HeadlessRunOptions.forProject(serviceUrl, projectId, token));
+    }
 
-            setProject(projectId); // set project to step through
+    public HeadlessDebuggerSetup(HeadlessRunOptions options) {
+        String serviceUrl = StringUtils.stripEnd(options.serviceUrl(), "/");
+        this.sourceType = options.sourceType();
+        this.scriptId = options.scriptId();
+        this.variableOverrides.putAll(options.variables());
+        this.stopAtStep = options.stopAtStep();
+        this.allowUnfiltered = options.allowUnfiltered();
+        try {
+            workingDir = PanelBuilder.createWorkingDir(serviceUrl, options.token());
+            variablesOutput = new VariablesOutput(this);
+            this.projectClient = new ProjectClient(serviceUrl, options.token());
+
+            if (options.projectId() != null) {
+                this.projectId = options.projectId();
+                setProject(options.projectId()); // set project to step through
+            } else if (options.scriptId() != null) {
+                setScript(new ScriptClient(serviceUrl, options.token()), options.scriptId());
+            } else {
+                setScriptFile(options.scriptFile());
+            }
             if(currentWorkload == null) {
-                LOG.error("Error retrieving project scripts for project with projectId: " + projectId);
+                LOG.error("Error retrieving the " + sourceType + " script to replay");
                 throw new RuntimeException("Error: Empty or Invalid Test Plan");
             }
             ready = !hostnameCheckFailed;
         } catch (Exception e) {
-            LOG.error("Error setting up project: " + e.getMessage(), e);
+            LOG.error("Error setting up " + sourceType + ": " + e.getMessage(), e);
         }
+    }
+
+    /** Replays a saved script with no project: only the variables given on the command line are set */
+    private void setScript(ScriptClient scriptClient, int scriptId) throws IOException, InterruptedException {
+        String scriptXml = scriptClient.downloadHarnessScript(scriptId);
+        applyVariableOverrides();
+        setFromString(scriptXml);
+    }
+
+    /** Replays a harness XML file, as GET /v2/scripts/harness/download/{id} returns it */
+    private void setScriptFile(java.nio.file.Path file) throws IOException {
+        String scriptXml = Files.readString(file, StandardCharsets.UTF_8);
+        applyVariableOverrides();
+        setFromString(scriptXml);
+    }
+
+    private void applyVariableOverrides() {
+        projectVariables.putAll(variableOverrides);
+    }
+
+    /** @return true when the run was told to stop before this 0-based step */
+    public boolean isPastStopStep(int stepIndex) {
+        return stopAtStep != null && stepIndex >= stopAtStep;
     }
 
     /** @return true when the project script was downloaded, passed the hostname check, and the debugger can run */
@@ -111,6 +157,7 @@ public class HeadlessDebuggerSetup implements Serializable {
                         String scriptXml = projectClient.downloadTestScriptForProject(project
                                 .getId());
                         setProjectVariables(project);
+                        applyVariableOverrides();
                         setFromString(scriptXml);
                     } catch (Exception e1) {
                         LOG.error("Error downloading project script: " + e1, e1);
@@ -192,6 +239,12 @@ public class HeadlessDebuggerSetup implements Serializable {
         } else {
             LOG.info("project," + getCurrentWorkload().getName());
             LOG.info("project_id," + projectId);
+        }
+        if (scriptId != null) {
+            LOG.info("script_id," + scriptId);
+        }
+        if (stopAtStep != null) {
+            LOG.info("stop_at_step," + stopAtStep);
         }
         LOG.info("authid," + authId);
         LOG.info("username," + username);
@@ -326,8 +379,10 @@ public class HeadlessDebuggerSetup implements Serializable {
         HDWorkload workload = new HDWorkload();
         workload.setName(currentWorkload.getName());
         workload.setDescription(currentWorkload.getDescription());
-        if (currentWorkload.getVariables() != null) {
-            HDTestVariables variables = new HDTestVariables(currentWorkload.getVariables().isAllowOverride());
+        if (currentWorkload.getVariables() != null || !projectVariables.isEmpty()) {
+            // a script downloaded on its own has no variables block; the command line's variables still apply
+            boolean allowOverride = currentWorkload.getVariables() == null || currentWorkload.getVariables().isAllowOverride();
+            HDTestVariables variables = new HDTestVariables(allowOverride);
             for (Entry<String, String> entry : this.projectVariables.entrySet()) {
                 variables.addVariable(entry.getKey(), entry.getValue());
             }
@@ -569,9 +624,13 @@ public class HeadlessDebuggerSetup implements Serializable {
             if (workload != null) {
                 setCurrentWorkload(workload);
                 if(!hostnameReplacementCheck()) { // check if prod filters applied; < 95% of hostname should be replaced to pass
-                    LOG.error("ERROR - script failed hostname replacement check and is not properly filtered, exiting...");
-                    hostnameCheckFailed = true;
-                    return;
+                    if (allowUnfiltered) {
+                        LOG.warn("WARNING - script failed hostname replacement check; running anyway (--allow-unfiltered)");
+                    } else {
+                        LOG.error("ERROR - script failed hostname replacement check and is not properly filtered, exiting...");
+                        hostnameCheckFailed = true;
+                        return;
+                    }
                 }
                 LOG.info("\n");
                 LOG.info("------------------------------------------------------");
@@ -583,6 +642,7 @@ public class HeadlessDebuggerSetup implements Serializable {
                 
                 // Initialize rich JSON report data collector
                 reportData = new ValidationReportData(workload.getName(), projectId);
+                reportData.setSource(sourceType, scriptId, stopAtStep);
             }
         }
     }
